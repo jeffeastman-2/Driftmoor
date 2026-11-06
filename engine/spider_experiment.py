@@ -140,6 +140,14 @@ class ResolvedCavernExperiment(SpiderObservationBaseline):
         )
         pose = self.orientations[SPIDER]
         observation["self"]["orientation_roll_pitch_heading_deg"] = [pose.roll,pose.pitch,pose.heading]
+        observation["self"]["anchor_xy"] = list(self.positions[SPIDER][:2])
+        body = self.bodies[SPIDER]
+        observation["self"]["body_dimensions_ft"] = [body.width,body.depth,body.height]
+        from engine.loadout import wielded_weapons
+        weapons = wielded_weapons(self.config.characters[SPIDER])
+        observation["self"]["bite_reach_ft"] = max(
+            (w.reach+0.5 for w in weapons if not w.is_ranged),default=0,
+        )
         return observation
 
     def step(self, actor_id, action_type, destination=None, *, target_id=None, orientation=None):
