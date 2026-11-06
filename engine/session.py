@@ -1363,8 +1363,8 @@ def _build_perception(
         zone_a = scene_geometry.zone_at(a) or "?"
         zone_b = scene_geometry.zone_at(b) or "?"
         dist = math.hypot(b.x - a.x, b.y - a.y)
-        sees = in_los and dist <= visual_ft
-        sensed = (not sees) and nonvisual_ft > 0 and dist <= nonvisual_ft
+        from engine.sensory import classify_contact
+        sees, sensed = classify_contact(a, b, scene_geometry, visual_ft, nonvisual_ft)
         _dbg(
             f"[PERCEPTION]   {other_id} at {other_pos}: {zone_a}->{zone_b} "
             f"dist={dist:.1f} los={in_los} sees={sees} sensed={sensed}"
