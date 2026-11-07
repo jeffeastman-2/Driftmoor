@@ -40,7 +40,7 @@ def observe_contacts(observer_id, geometry, positions, active, characters, *, he
     )
     character = characters[observer_id].character
     senses = resolve_senses(
-        race=character.race, senses=character.senses, features=character.features,
+        race=character.race, senses=getattr(character,"senses",None), features=getattr(character,"features",None),
     )
     ambient = geometry.ambient_sight_range(own[2])
     visual = math.inf if ambient is None else max(ambient, senses.darkvision_ft)
