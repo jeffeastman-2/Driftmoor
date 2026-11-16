@@ -34,7 +34,7 @@ burn in brackets along the walls, their light steady and unchanging.
   - examine: The lever is stiff with disuse but functional.
   - operate: Turning the lever opens or closes the gate.
 
-### broken_shackle
+### gate_of_two_peoples_broken_shackle
 - label: Broken shackle
 - size: small
 - weight: 5 lb
@@ -50,6 +50,15 @@ burn in brackets along the walls, their light steady and unchanging.
   - examine: The break shows signs of being forced, not fatigue.
   - pick up: The shackle is light and easy to carry.
 
+### graffiti_tag
+- label: Graffiti tag
+- size: small
+- pickable: false
+- flavor_only: true
+- description: Old freight marks scratched into the stone near the gate.
+- interactions:
+  - examine: Repeated tally marks surround a crude beast silhouette.
+
 ## Features / landmarks
 - iron_plated_gate: massive gate with two passage arches
 - heraldic_carvings: goblin crown and elven crescent on the walls
@@ -61,7 +70,9 @@ burn in brackets along the walls, their light steady and unchanging.
 - up: Gate to level 2 (Freight Quarter)
 - down: Gate to level 3 (Sleeping City)
 
-## Puzzles
+## Narrative Challenges
+
+These are narrative prompts, not implemented engine puzzle state machines.
 
 ### dual_gate_mechanism
 *Type: coordinated mechanism*

@@ -157,8 +157,8 @@ def _check_impassable(
 
     Two rules combine:
 
-    1. **Outside all zones** — if ``zones`` is provided and the destination
-       is not inside any walkable zone, the move is blocked. This naturally
+    1. **Outside all zones** — if ``zones`` is provided, a path starting
+       inside walkable space is stopped at its first exit from the zone union. This naturally
        handles "background rock" (the negative space between chambers in a
        cavern) without requiring it to be enumerated as an impassable
        polygon.
@@ -190,33 +190,36 @@ def _check_impassable(
     best_stop: Optional[tuple[float, float]] = None
     best_name = ""
 
-    # Rule 1: destination outside all walkable zones.
-    if zones:
-        in_any_zone = any(z.contains(target_pos) for z in zones.values())
-        if not in_any_zone:
-            origin_in_any_zone = any(z.contains(origin_pos) for z in zones.values())
-            if origin_in_any_zone:
-                # Find first zone exit along origin→target.
-                for zname, zpoly in zones.items():
-                    if not zpoly.contains(origin_pos):
-                        continue
-                    exit_pt = _segment_polygon_entry(
-                        ox, oy, tx, ty, zpoly.vertices,
-                    )
-                    if exit_pt is None:
-                        continue
-                    seg_dx, seg_dy = tx - ox, ty - oy
-                    seg_len_sq = seg_dx * seg_dx + seg_dy * seg_dy
-                    if seg_len_sq < 1e-9:
-                        continue
-                    t = ((exit_pt[0] - ox) * seg_dx + (exit_pt[1] - oy) * seg_dy) / seg_len_sq
-                    if t < best_t:
-                        best_t = t
-                        best_stop = exit_pt
-                        best_name = f"edge of {zname}"
-            else:
-                # Origin already outside zones — rare; let them try to move.
-                pass
+    # Rule 1: every part of a path must remain in the walkable union.
+    # Endpoint-only checks permit tunnelling through rock between rooms.
+    # Match the existing LOS seam tolerance for rounded authored room edges.
+    # Larger voids remain blocked; this does not add or reshape any zones.
+    if zones and any(z.contains(origin_pos) for z in zones.values()):
+        dx,dy = tx-ox,ty-oy
+        cuts = {0.,1.}
+        for polygon in zones.values():
+            vertices = polygon.vertices
+            for i,vertex in enumerate(vertices):
+                ax,ay = vertex[:2];bx,by = vertices[(i+1)%len(vertices)][:2]
+                ex,ey = bx-ax,by-ay
+                denominator = dx*ey-dy*ex
+                if abs(denominator) < 1e-12:
+                    continue
+                t = ((ax-ox)*ey-(ay-oy)*ex)/denominator
+                u = ((ax-ox)*dy-(ay-oy)*dx)/denominator
+                if 0 <= t <= 1 and 0 <= u <= 1:
+                    cuts.add(t)
+        ordered = sorted(cuts)
+        for left,right in zip(ordered,ordered[1:]):
+            if right-left < 1e-10:
+                continue
+            sample = Position(ox+dx*(left+right)/2,oy+dy*(left+right)/2)
+            if not any(z.contains(sample) or z.boundary_distance(sample) <= 0.5
+                       for z in zones.values()):
+                best_t = left
+                best_stop = (ox+left*dx,oy+left*dy)
+                best_name = "edge of walkable space"
+                break
 
     # Rule 2: inside a foreground impassable polygon.
     for poly in (impassable or []):

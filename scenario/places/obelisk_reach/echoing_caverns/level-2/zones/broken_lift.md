@@ -34,7 +34,7 @@ damp with condensation, and the air carries the metallic tang of old rust.
   - examine: The hook shows signs of shearing under extreme tension.
   - pick up: The chain is still attached to the ceiling; only the hook can be removed.
 
-### broken_wagon_wheel
+### broken_lift_broken_wagon_wheel
 - label: Broken wagon wheel
 - size: medium
 - weight: 40 lb
@@ -61,7 +61,9 @@ damp with condensation, and the air carries the metallic tang of old rust.
 - up: Shaft to level 1 (blocked by 30 feet of rubble)
 - down: Passage to Factor's Office
 
-## Puzzles
+## Narrative Challenges
+
+These are narrative prompts, not implemented engine puzzle state machines.
 
 ### shaft_rubble_clearance
 *Type: physical obstacle*

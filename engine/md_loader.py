@@ -1191,6 +1191,9 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
                 f"[md_loader] WARNING: failed to load scene items from {src}: {e}",
                 file=sys.stderr,
             )
+    if geo_path is not None:
+        from engine.webs import attach_webs
+        attach_webs(geo_path.parent / "WEBS.md", items, scene_geometry)
     # ── Puzzles ───────────────────────────────────────────────────────────────
     # The optional ``## Puzzles`` block of the same CONTENTS.md. Each puzzle
     # owns its own state machine (see engine.puzzles); the loader only turns

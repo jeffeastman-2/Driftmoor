@@ -648,6 +648,26 @@ def load_tracks_from_snapshots(snapshot_dir: Path) -> dict[str, list[TrackPoint]
     return tracks
 
 
+def load_defeated_from_snapshots(snapshot_dir: Path) -> dict[int, list[str]]:
+    """Explicit zero HP only; inactive/dormant characters are not presumed dead."""
+    rows=[]
+    for path in snapshot_dir.glob("day*.json"):
+        try:
+            data=json.loads(path.read_text())
+            hp={cid:entry["current"] for cid,entry in data.get("hp",{}).items()}
+            hp.update(data.get("ecology_hp",{}))
+            rows.append((int(data.get("turn",0)),hp))
+        except (OSError,ValueError,KeyError,TypeError):
+            continue
+    defeated=set();result={}
+    for turn,hp in sorted(rows,key=lambda row:row[0]):
+        for cid,value in hp.items():
+            if value<=0:defeated.add(cid)
+            else:defeated.discard(cid)
+        result[turn]=sorted(defeated)
+    return result
+
+
 def load_visited_places_from_snapshots(snapshot_dir: Path | None) -> set[str]:
     """Return authored place paths recorded in a viewer's checkpoint history."""
     visited: set[str] = set()
@@ -1370,6 +1390,7 @@ def render_turn_slider_html(
     scene_geometry: "SceneGeometry | None" = None,
     editable_start_characters: "Iterable[str] | None" = None,
     visited_places: "Iterable[str] | None" = None,
+    character_symbols: dict[str, str] | None = None,
 ) -> None:
     """Interactive turn-slider map with fog of war.
 
@@ -1857,6 +1878,21 @@ def render_turn_slider_html(
                  f"<title>{html.escape(tip)}</title></circle>"
                  f"<text class='deep-landmark-label' x='{x + 2.0*sc:.2f}' "
                  f"y='{fy(y) - 1.5*sc:.2f}'>{html.escape(label)}</text></g>")
+    # Mechanical web sheets are scene items, with current durability in state.
+    # These overlays show latest condition; historical creature tracks remain scrub-able.
+    for _iid, detail in (item_details or {}).items():
+        state = getattr(detail,"state",{})
+        if "web_bounds" not in state:
+            continue
+        x0,y0,x1,y1,_,_ = json.loads(state["web_bounds"])
+        hp = float(state.get("web_hp",0))
+        color = "#a4d9e8" if hp>0 else "#84746c"
+        label = html.escape(f"{getattr(detail,'label',_iid)} — current silk HP {hp:g}")
+        p.append(f"<g class='web-sheet' data-reveal='{_elem_reveal((x0+x1)/2,(y0+y1)/2)}'>"
+                 f"<rect x='{x0:.2f}' y='{fy(y1):.2f}' width='{x1-x0:.2f}' height='{y1-y0:.2f}' "
+                 f"fill='{color}' fill-opacity='0.18' stroke='{color}' stroke-dasharray='1 1' "
+                 f"stroke-width='0.3'><title>{label}</title></rect></g>")
+
     for _iid, (x, y, label) in g["items"].items():
         detail = (item_details or {}).get(_iid)
         if not _item_is_loose(detail):
@@ -1906,7 +1942,12 @@ def render_turn_slider_html(
                  f"style='display:none'/>")
     for cid in sorted(tracks):
         ci = _char_icon_uri(_scenario_root, cid)
-        if ci:
+        symbol = (character_symbols or {}).get(cid)
+        if symbol:
+            marker = (f"<circle r='{2.3*sc:.2f}' fill='#f3f1e7' stroke='{cc[cid]}' stroke-width='.4'/>"
+                      f"<text text-anchor='middle' dominant-baseline='central' font-size='{4*sc:.2f}'>"
+                      f"{html.escape(symbol)}</text>")
+        elif ci:
             z = 6.0 * sc
             marker = (f"<image class='char-icon-img' data-base-z='{z:.2f}' href='{ci}' "
                       f"x='{-z/2:.2f}' y='{-z/2:.2f}' width='{z:.2f}' height='{z:.2f}' "
@@ -1929,11 +1970,17 @@ def render_turn_slider_html(
             f"stroke='#55ffff' stroke-width='.22' stroke-dasharray='.5,.35' "
             f"style='display:none'/>" if editable else ""
         )
-        p.append(f"<g class='char' data-char='{html.escape(cid)}'{edit_attrs} style='display:none'>"
+        p.append(f"<g class='char' data-char='{html.escape(cid)}' data-name='{name}'{edit_attrs} style='display:none'>"
                  f"<g class='char-marker'>{selection}{marker}</g>"
+                 f"<path class='corpse-mark' d='M {-2.5*sc:.2f},{-2.5*sc:.2f} L {2.5*sc:.2f},{2.5*sc:.2f} M {-2.5*sc:.2f},{2.5*sc:.2f} L {2.5*sc:.2f},{-2.5*sc:.2f}' stroke='#b71818' stroke-width='{.6*sc:.2f}' style='display:none'/>"
                  f"<title>{name}</title></g>")
     p.append("</svg>")
 
+    death_history=load_defeated_from_snapshots(snapshot_dir) if snapshot_dir is not None else {}
+    known_dead=[];defeated_frames={}
+    for turn in turn_list:
+        if turn in death_history:known_dead=death_history[turn]
+        defeated_frames[turn]=known_dead
     frames_js = json.dumps({
         t: {c: [round(x, 2), round(y, 2)] for c, (x, y) in frames[t].items()}
         for t in turn_list})
@@ -1947,7 +1994,7 @@ def render_turn_slider_html(
     ])
     p.append("<script>")
     p.append(f"const FRAMES={frames_js};const TURNS={json.dumps(turn_list)};"
-             f"const ZONE_EDGES={zone_edges_js};")
+             f"const ZONE_EDGES={zone_edges_js};const DEFEATED={json.dumps(defeated_frames)};")
     p.append(
         "const sl=document.getElementById('sl'),rd=document.getElementById('rd');"
         "function show(i){const t=TURNS[i];"
@@ -1960,6 +2007,11 @@ def render_turn_slider_html(
         "e.setAttribute('x2',b[0]);e.setAttribute('y2',-b[1]);e.style.display='';}"
         "else{e.style.display='none';}});"
         "document.querySelectorAll('[data-char]').forEach(e=>{const c=f[e.dataset.char];"
+        "const dead=(DEFEATED[t]||[]).includes(e.dataset.char);"
+        "const marker=e.querySelector('.char-marker');marker.style.opacity=dead?'.4':'1';"
+        "marker.style.filter=dead?'grayscale(1)':'';"
+        "e.querySelector('.corpse-mark').style.display=dead?'':'none';"
+        "e.querySelector('title').textContent=e.dataset.name+(dead?' — dead':'');"
         "if(c){e.setAttribute('transform','translate('+c[0]+','+(-c[1])+')');"
         "e.style.display='';}else{e.style.display='none';}});"
         "rd.textContent='Turn '+t;}"

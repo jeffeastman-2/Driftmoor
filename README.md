@@ -371,3 +371,19 @@ factored into a host-neutral core that Driftmoor and the CAD host share.
 ## License
 
 TBD.
+
+### Freight Quarter ecology experiment
+
+`scenes/echoing_caverns_level2.md` now loads Level-2 residents, small prey and
+functional silk items from the shared place files. `engine.webs` implements
+contact transmission through intact connected patches and movement costs;
+WEBS.md beside GEOMETRY.md defines their floor-relative volumes. The native
+map renderer draws web sheets. Draft narrative challenges remain prose, not
+executable gate or hazard mechanisms. The tethered lizards use home radii.
+
+The sibling `driftmoor-spider-ai` project owns the offline ecology runner and
+live controls. From that project, run `python3 -m experiments.watch_level2
+--output /tmp/driftmoor-level2-watch-1 --port 8081` (one line), then open
+http://localhost:8081. It starts paused and labels decisions as scripted.
+The shared game additions are on the experimental branch; original main is
+not modified. See the sibling's `experiments/LEVEL2_ECOLOGY.md` for scope.

@@ -34,7 +34,7 @@ torch burns in a bracket above the door, casting long, shifting shadows.
   - examine: The labels bear various seals and destination marks, but most are illegible.
   - search: Among the labels, one bears a fresh seal and the coordinates of the Cold Larder.
 
-### rusted_scales
+### factors_office_rusted_scales
 - label: Rusted scales
 - size: large
 - weight: 50 lb
@@ -50,7 +50,7 @@ torch burns in a bracket above the door, casting long, shifting shadows.
   - examine: The scale was used to weigh freight before the rust claimed it.
   - search: Beneath the rust, a hidden compartment is visible with a hidden latch.
 
-### damp_sacks
+### factors_office_damp_sacks
 - label: Damp sacks
 - size: medium
 - weight: 20 lb
@@ -76,7 +76,9 @@ torch burns in a bracket above the door, casting long, shifting shadows.
 - east: Passage to Receiving Floor
 - west: Passage to Fungal Stores
 
-## Puzzles
+## Narrative Challenges
+
+These are narrative prompts, not implemented engine puzzle state machines.
 
 ### desk_hidden_compartment
 *Type: lock/puzzle*

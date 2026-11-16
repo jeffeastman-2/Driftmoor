@@ -21,6 +21,9 @@ from pathlib import Path
 
 from aiohttp import web
 
+CHECKPOINT_DIR = web.AppKey("checkpoint_dir", Path)
+CONTROLS_HTML = web.AppKey("controls_html", str)
+
 
 def _latest_run() -> Path | None:
     dirs = [Path(p) for p in glob.glob("runtime/state/*/*") if Path(p).is_dir()]
@@ -49,6 +52,7 @@ def _turn_entries(checkpoint_dir: Path) -> list[dict]:
                 spoken = ""
             if prose or spoken:
                 lines.append({"cid": cr.get("character_id", "?"),
+                              "name": cr.get("character_name") or cr.get("character_id", "?").replace("_", " ").title(),
                               "prose": prose, "spoken": spoken})
         if lines:
             out.append({"turn": turn, "lines": lines})
@@ -57,13 +61,13 @@ def _turn_entries(checkpoint_dir: Path) -> list[dict]:
 
 
 async def handle_index(request: web.Request) -> web.Response:
-    scene = request.app["checkpoint_dir"].name.replace("_", " ").title()
-    return web.Response(text=_PAGE.replace("__TITLE__", scene),
+    scene = request.app[CHECKPOINT_DIR].name.replace("_", " ").title()
+    return web.Response(text=_PAGE.replace("__TITLE__", scene).replace("__CONTROLS__", request.app.get(CONTROLS_HTML, "")),
                         content_type="text/html")
 
 
 async def handle_map(request: web.Request) -> web.Response:
-    d = request.app["checkpoint_dir"]
+    d = request.app[CHECKPOINT_DIR]
     candidates = sorted(d.glob("*_map.html"))
     if not candidates:
         return web.Response(text="<p>No map yet — waiting for the first turn…</p>",
@@ -80,7 +84,7 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
         "Connection": "keep-alive",
     })
     await resp.prepare(request)
-    d = request.app["checkpoint_dir"]
+    d = request.app[CHECKPOINT_DIR]
     sent: set[int] = set()
     try:
         while True:
@@ -111,7 +115,7 @@ header{padding:8px 14px;font-size:15px;font-weight:700;border-bottom:1px solid #
 .cid{font-weight:700;color:#9ecbff;}
 .spoken{color:#cfe8c0;font-style:italic;}
 </style></head><body>
-<header>__TITLE__ — live spectator</header>
+<header>__TITLE__ — live spectator __CONTROLS__</header>
 <div class='cols'>
   <div class='log' id='log'></div>
   <div class='map'><iframe id='mapframe' src='/map'></iframe></div>
@@ -125,7 +129,8 @@ es.onmessage=e=>{
   const div=document.createElement('div');div.className='turn';
   let html='<h3>Turn '+t.turn+'</h3>';
   for(const l of t.lines){
-    if(l.spoken){html+='<p class="line"><span class="cid">'+esc(l.cid)+'</span>: <span class="spoken">“'+esc(l.spoken)+'”</span></p>';}
+    if(window.spectatorFocus && l.cid!==window.spectatorFocus)continue;
+    if(l.spoken){html+='<p class="line"><span class="cid">'+esc(l.name||l.cid)+'</span>: <span class="spoken">“'+esc(l.spoken)+'”</span></p>';}
     if(l.prose){html+='<p class="line">'+esc(l.prose)+'</p>';}
   }
   div.innerHTML=html;log.appendChild(div);
@@ -139,6 +144,15 @@ es.onmessage=e=>{
 </body></html>"""
 
 
+def create_app(checkpoint_dir: Path, *, controls_html: str = "") -> web.Application:
+    """Reusable spectator for normal scene runs and offline simulation adapters."""
+    app = web.Application()
+    app[CHECKPOINT_DIR] = Path(checkpoint_dir)
+    app[CONTROLS_HTML] = controls_html
+    app.add_routes([web.get("/",handle_index),web.get("/map",handle_map),web.get("/events",handle_events)])
+    return app
+
+
 def main():
     ap = argparse.ArgumentParser(description="Driftmoor web spectator")
     ap.add_argument("checkpoint_dir", nargs="?", default=None,
@@ -150,13 +164,7 @@ def main():
     if d is None or not d.exists():
         raise SystemExit("No checkpoint dir found. Pass one, or run a scene first.")
 
-    app = web.Application()
-    app["checkpoint_dir"] = d
-    app.add_routes([
-        web.get("/", handle_index),
-        web.get("/map", handle_map),
-        web.get("/events", handle_events),
-    ])
+    app = create_app(d)
     print(f"Spectating {d}")
     print(f"Open http://localhost:{args.port}/")
     web.run_app(app, host="0.0.0.0", port=args.port, print=None)

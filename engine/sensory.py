@@ -23,7 +23,7 @@ def classify_contact(observer, target, geometry, visual_ft, nonvisual_ft):
     return sees, sensed
 
 
-def observe_contacts(observer_id, geometry, positions, active, characters, *, heights=None):
+def observe_contacts(observer_id, geometry, positions, active, characters, *, heights=None, items=None, body_heights=None):
     """Return only detected contacts, never hidden target coordinates/health.
 
     Stable IDs are experimental tracking handles. Range is rounded as in the
@@ -73,6 +73,10 @@ def observe_contacts(observer_id, geometry, positions, active, characters, *, he
                 if sees else None
             ),
         })
+    if items:
+        from engine.webs import contacts as web_contacts
+        contacts.extend(web_contacts(observer_id,geometry,positions,active,characters,items,
+                                     heights=heights,body_heights=body_heights))
     return {
         "contacts": contacts,
         "self": {

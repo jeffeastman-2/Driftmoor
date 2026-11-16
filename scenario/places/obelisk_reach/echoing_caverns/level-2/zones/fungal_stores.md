@@ -49,18 +49,38 @@ The fungal growth pulses faintly, as though breathing.
   - examine: The wheel shows signs of long-term exposure to damp conditions.
   - pick up: The wheel is heavy but manageable with effort.
 
+### store_web_west
+- label: Fungal-store sensing web
+- size: large
+- pickable: false
+- flavor_only: false
+- description: Low silk sheets and taut trip-lines anchored to stone and shelving. Contact travels through intact connected silk; torn sections stop transmitting.
+- interactions:
+  - examine: Taut strands connect the attachment points; tears leave loose, silent ends.
+
+### store_web_east
+- label: Fungal-store web extension
+- size: large
+- pickable: false
+- flavor_only: false
+- description: Low silk sheets and taut trip-lines anchored to stone and shelving. Contact travels through intact connected silk; torn sections stop transmitting.
+- interactions:
+  - examine: Taut strands connect the attachment points; tears leave loose, silent ends.
+
 ## Features / landmarks
 - fungal_growth: bioluminescent mold covering walls and ceiling, pulses faintly
 - collapsed_shelf: one shelf has collapsed under the weight of rotted cargo
 
 ## Creatures present
-- none
+- freight_spider, cave_rat_1, cave_cricket_1 (see PLACE.md)
 
 ## Exits
 - west: Passage to Factor's Office
 - east: Passage to Receiving Floor
 
-## Puzzles
+## Narrative Challenges
+
+These are narrative prompts, not implemented engine puzzle state machines.
 
 ### spore_clog
 *Type: environmental hazard*
