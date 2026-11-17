@@ -103,10 +103,11 @@ async def handle_events(request: web.Request) -> web.StreamResponse:
 _PAGE = """<!doctype html><html><head><meta charset='utf-8'>
 <title>__TITLE__ — Driftmoor</title><style>
 :root{color-scheme:dark;}
-body{margin:0;font-family:ui-sans-serif,system-ui,sans-serif;background:#0e0e12;color:#e6e6e6;}
-header{padding:8px 14px;font-size:15px;font-weight:700;border-bottom:1px solid #2a2a33;}
-.cols{display:flex;height:calc(100vh - 38px);}
-.log{flex:1;overflow-y:auto;padding:10px 14px;border-right:1px solid #2a2a33;}
+html,body{height:100%;}
+body{display:flex;flex-direction:column;overflow:hidden;margin:0;font-family:ui-sans-serif,system-ui,sans-serif;background:#0e0e12;color:#e6e6e6;}
+header{flex-shrink:0;padding:8px 14px;font-size:15px;font-weight:700;border-bottom:1px solid #2a2a33;}
+.cols{display:flex;flex:1;min-height:0;}
+.log{flex:1;min-height:0;overflow-y:auto;padding:10px 14px;border-right:1px solid #2a2a33;}
 .map{flex:1.3;}
 .map iframe{width:100%;height:100%;border:0;background:#0e0e12;}
 .turn{margin:0 0 14px;}
@@ -125,17 +126,22 @@ const log=document.getElementById('log');
 function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML;}
 const es=new EventSource('/events');
 es.onmessage=e=>{
+  // Capture the reader's position BEFORE a tall new turn changes scrollHeight.
+  const followLatest=log.scrollHeight-log.scrollTop-log.clientHeight<120;
   const t=JSON.parse(e.data);
   const div=document.createElement('div');div.className='turn';
   let html='<h3>Turn '+t.turn+'</h3>';
+  let visibleLines=0;
   for(const l of t.lines){
-    if(window.spectatorFocus && l.cid!==window.spectatorFocus)continue;
+    const focus=window.spectatorFocus;
+    if(focus && !(Array.isArray(focus)?focus.includes(l.cid):l.cid===focus))continue;
+    visibleLines++;
     if(l.spoken){html+='<p class="line"><span class="cid">'+esc(l.name||l.cid)+'</span>: <span class="spoken">“'+esc(l.spoken)+'”</span></p>';}
     if(l.prose){html+='<p class="line">'+esc(l.prose)+'</p>';}
   }
+  if(!visibleLines)return;
   div.innerHTML=html;log.appendChild(div);
-  const atBottom=log.scrollHeight-log.scrollTop-log.clientHeight<120;
-  if(atBottom)log.scrollTop=log.scrollHeight;
+  if(followLatest)log.scrollTop=log.scrollHeight;
 };
 // The map follows new turns via its own live-refresh (it reloads only while
 // parked on the latest turn), so we don't force-reload the iframe here — that
