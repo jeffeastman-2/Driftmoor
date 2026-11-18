@@ -1391,6 +1391,7 @@ def render_turn_slider_html(
     editable_start_characters: "Iterable[str] | None" = None,
     visited_places: "Iterable[str] | None" = None,
     character_symbols: dict[str, str] | None = None,
+    show_web_overlays: bool = True,
 ) -> None:
     """Interactive turn-slider map with fog of war.
 
@@ -1880,7 +1881,7 @@ def render_turn_slider_html(
                  f"y='{fy(y) - 1.5*sc:.2f}'>{html.escape(label)}</text></g>")
     # Mechanical web sheets are scene items, with current durability in state.
     # These overlays show latest condition; historical creature tracks remain scrub-able.
-    for _iid, detail in (item_details or {}).items():
+    for _iid, detail in ((item_details or {}) if show_web_overlays else {}).items():
         state = getattr(detail,"state",{})
         if "web_bounds" not in state:
             continue
