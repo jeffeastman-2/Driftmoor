@@ -1392,6 +1392,7 @@ def render_turn_slider_html(
     visited_places: "Iterable[str] | None" = None,
     character_symbols: dict[str, str] | None = None,
     show_web_overlays: bool = True,
+    show_item_labels: bool = True,
 ) -> None:
     """Interactive turn-slider map with fog of war.
 
@@ -1700,6 +1701,8 @@ def render_turn_slider_html(
     # fallback keeps a sane value before the pan/zoom script runs.
     p.append(".zlabel{font-size:var(--zfs,2.1px);font-weight:700;fill:#eee;opacity:.85;}")
     p.append(".llabel{font-size:var(--lfs,1.7px);fill:#cfcfcf;}")
+    if not show_item_labels:
+        p.append(".ilabel,.deep-landmark-label{display:none;}")
     p.append(".ilabel{font-size:var(--ifs,1.6px);fill:#d9c98a;font-style:italic;}")
     p.append(".clabel{font-size:var(--cfs,1.9px);font-weight:700;fill:#fff;"
              "paint-order:stroke;stroke:#000;stroke-width:0.3px;}")
@@ -1900,7 +1903,12 @@ def render_turn_slider_html(
             continue
         tooltip = _item_tooltip(label, detail)
         authored_visual = _iid in _visual_targets
-        if authored_visual:
+        egg_sac = bool(detail and getattr(detail, 'state', {}).get('egg_sac'))
+        if egg_sac:
+            marker = (f"<circle class='egg-sac-dot' cx='{x:.2f}' cy='{fy(y):.2f}' "
+                      f"r='{0.9*sc:.2f}' fill='#ffffff'>"
+                      f"<title>{html.escape(tooltip)}</title></circle>")
+        elif authored_visual:
             marker = (
                 f"<circle class='item-hit' cx='{x:.2f}' cy='{fy(y):.2f}' "
                 f"r='1.8' fill='transparent'>"
@@ -1927,7 +1935,7 @@ def render_turn_slider_html(
         zone = _containing_zone(x, y, g["zones"])
         painted_static = bool(
             not _item_is_pickable(detail) and zone and _zone_floors.get(zone))
-        label_markup = "" if (painted_static or authored_visual) else (
+        label_markup = "" if (egg_sac or painted_static or authored_visual) else (
             f"<text x='{x+1.8*sc:.2f}' y='{fy(y):.2f}' "
             f"class='ilabel'>{html.escape(label)}</text>")
         p.append(f"<g data-reveal='{_elem_reveal(x, y)}' data-item='{html.escape(_iid)}' "
@@ -1972,7 +1980,7 @@ def render_turn_slider_html(
             f"style='display:none'/>" if editable else ""
         )
         p.append(f"<g class='char' data-char='{html.escape(cid)}' data-name='{name}'{edit_attrs} style='display:none'>"
-                 f"<g class='char-marker'>{selection}{marker}</g>"
+                 f"<g class='char-marker'><circle class='mate-halo' r='{3.2*sc:.2f}' fill='#ff69d4' fill-opacity='.2' stroke='#ff69d4' stroke-width='.65' style='display:none'/>{selection}{marker}</g>"
                  f"<path class='corpse-mark' d='M {-2.5*sc:.2f},{-2.5*sc:.2f} L {2.5*sc:.2f},{2.5*sc:.2f} M {-2.5*sc:.2f},{2.5*sc:.2f} L {2.5*sc:.2f},{-2.5*sc:.2f}' stroke='#b71818' stroke-width='{.6*sc:.2f}' style='display:none'/>"
                  f"<title>{name}</title></g>")
     p.append("</svg>")
@@ -1982,6 +1990,16 @@ def render_turn_slider_html(
     for turn in turn_list:
         if turn in death_history:known_dead=death_history[turn]
         defeated_frames[turn]=known_dead
+    mating_frames = {}
+    mating_sexes = {}
+    if snapshot_dir is not None:
+        for snapshot in Path(snapshot_dir).glob('day1_*.json'):
+            if snapshot.stem.endswith('transcript'):continue
+            try:
+                data=json.loads(snapshot.read_text())
+            except (OSError, ValueError):continue
+            mating_sexes.update((data.get('ecology_lifecycle') or {}).get('spiders',{}))
+            mating_frames[int(data.get('turn',0))]={row['actor']:row['goal'] for row in data.get('ecology_decisions',[]) if row.get('actor','').startswith('freight_spider') and row.get('goal') in ('seek_mate','approach_mate','court')}
     frames_js = json.dumps({
         t: {c: [round(x, 2), round(y, 2)] for c, (x, y) in frames[t].items()}
         for t in turn_list})
@@ -1995,7 +2013,7 @@ def render_turn_slider_html(
     ])
     p.append("<script>")
     p.append(f"const FRAMES={frames_js};const TURNS={json.dumps(turn_list)};"
-             f"const ZONE_EDGES={zone_edges_js};const DEFEATED={json.dumps(defeated_frames)};")
+             f"const ZONE_EDGES={zone_edges_js};const DEFEATED={json.dumps(defeated_frames)};const MATING={json.dumps(mating_frames)};const MATING_SEX={json.dumps(mating_sexes)};")
     p.append(
         "const sl=document.getElementById('sl'),rd=document.getElementById('rd');"
         "function show(i){const t=TURNS[i];"
@@ -2009,6 +2027,9 @@ def render_turn_slider_html(
         "else{e.style.display='none';}});"
         "document.querySelectorAll('[data-char]').forEach(e=>{const c=f[e.dataset.char];"
         "const dead=(DEFEATED[t]||[]).includes(e.dataset.char);"
+        "const mateGoal=(MATING[t]||{})[e.dataset.char];"
+        "const halo=e.querySelector('.mate-halo');if(halo){halo.style.display=mateGoal&&!dead?'':'none';const color=MATING_SEX[e.dataset.char]==='male'?'#58b7ff':'#ff69d4';halo.setAttribute('fill',color);halo.setAttribute('stroke',color);}"
+        "const tip=e.querySelector('title');if(tip)tip.textContent=e.dataset.name+(mateGoal&&!dead?' — '+mateGoal.replaceAll('_',' '):'');"
         "const marker=e.querySelector('.char-marker');marker.style.opacity=dead?'.4':'1';"
         "marker.style.filter=dead?'grayscale(1)':'';"
         "e.querySelector('.corpse-mark').style.display=dead?'':'none';"
