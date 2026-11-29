@@ -38,6 +38,11 @@ from engine.player_router import PlayerLeft, PlayerRight
 from engine.scene_manager import RoleSet
 from engine.session import CharacterSession
 from engine.weapon_loader import load_weapons, load_armors, parse_character_weapons
+from engine.world_db import (
+    authored_document_exists,
+    authored_document_paths,
+    read_authored_text,
+)
 from models.character import PlayerCharacter, NPC, Creature
 from models.condition import CharacterCondition, NeurochemicalState, DimensionProfile
 from models.geometry_loader import load_geometry
@@ -68,7 +73,7 @@ _SOUL_APPEND = (
 # ---------------------------------------------------------------------------
 
 def _load(path: Path) -> str:
-    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+    return read_authored_text(path, default="").strip()
 
 
 def _extract_section(text: str, heading: str) -> str:
@@ -1095,7 +1100,13 @@ def _build_creature(
 # Top-level entry point
 # ---------------------------------------------------------------------------
 
-def configure_from_md(config_path: Path, game_time: GameTime | None = None, self_dm: bool = False):
+def configure_from_md(
+    config_path: Path,
+    game_time: GameTime | None = None,
+    self_dm: bool = False,
+    *,
+    config_text: str | None = None,
+):
     """Return a SceneConfig loaded from a scene .md file (scenes/<name>.md).
 
     The SceneConfig class is imported lazily from engine.scene_runner to avoid
@@ -1103,7 +1114,7 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
     """
     from engine.scene_runner import SceneConfig
 
-    text = _load(config_path)
+    text = config_text.strip() if config_text is not None else _load(config_path)
 
     # ── Scene metadata ──────────────────────────────────────────────────────
     scene_meta = _parse_meta(_extract_section(text, "Scene"))
@@ -1155,7 +1166,7 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
     if geometry_file:
         geo_path = ROOT / geometry_file
         geometry_summary = _load(geo_path)
-        if geo_path.exists():
+        if authored_document_exists(geo_path):
             scene_geometry = load_geometry(geo_path)
         else:
             geo_path = None
@@ -1169,6 +1180,10 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
         scene_dir = geo_path.parent
         zones_dir = scene_dir / "zones"
         contents_path = scene_dir / "CONTENTS.md"
+        zone_docs = [
+            ROOT / doc for doc in authored_document_paths(zones_dir)
+            if (ROOT / doc).parent == zones_dir
+        ]
         from models.contents_loader import (
             load_contents_with_geometry,
             load_zone_contents_with_geometry,
@@ -1176,11 +1191,11 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
         try:
             # Prefer per-zone source files when present; fall back to legacy
             # scene-level CONTENTS.md for older scenes.
-            if zones_dir.exists() and any(zones_dir.glob("*.md")):
+            if zone_docs:
                 items = load_zone_contents_with_geometry(
                     zones_dir, geo_path, scene_geometry=scene_geometry,
                 )
-            elif contents_path.exists():
+            elif authored_document_exists(contents_path):
                 items = load_contents_with_geometry(
                     contents_path, geo_path, scene_geometry=scene_geometry,
                 )
@@ -1200,13 +1215,13 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
     if geo_path is not None:
         zones_dir = geo_path.parent / "zones"
         contents_path = geo_path.parent / "CONTENTS.md"
-        if (zones_dir.exists() and any(zones_dir.glob("*.md"))) or contents_path.exists():
+        if zone_docs or authored_document_exists(contents_path):
             from models.contents_loader import load_puzzles, load_zone_puzzles
             from engine.puzzles import build_registry
             try:
                 specs = (
                     load_zone_puzzles(zones_dir)
-                    if zones_dir.exists() and any(zones_dir.glob("*.md"))
+                    if zone_docs
                     else load_puzzles(contents_path)
                 )
                 puzzle_registry = build_registry(specs)
@@ -1292,10 +1307,8 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
             creature_path = ROOT / cfg["creature_file"]
             template_identity = creature_path.parent / "IDENTITY.md"
             configured_identity = ROOT / cfg["identity_file"] if cfg.get("identity_file") else None
-            if template_identity.exists() and template_identity != configured_identity:
-                template_stats = parse_identity_stats(
-                    template_identity.read_text(encoding="utf-8")
-                )
+            if authored_document_exists(template_identity) and template_identity != configured_identity:
+                template_stats = parse_identity_stats(_load(template_identity))
                 _merge_identity_defaults(cfg, template_stats)
                 if not id_stats.get("native_attacks") and template_stats.get("native_attacks"):
                     id_stats["native_attacks"] = template_stats["native_attacks"]
@@ -1311,10 +1324,8 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
         if cfg.get("type") == "npc" and cfg.get("stat_block_file"):
             stat_path = ROOT / cfg["stat_block_file"]
             archetype_identity = stat_path.parent / "IDENTITY.md"
-            if archetype_identity.exists():
-                archetype_stats = parse_identity_stats(
-                    archetype_identity.read_text(encoding="utf-8")
-                )
+            if authored_document_exists(archetype_identity):
+                archetype_stats = parse_identity_stats(_load(archetype_identity))
                 _merge_identity_defaults(cfg, archetype_stats)
                 if not id_stats.get("native_attacks") and archetype_stats.get("native_attacks"):
                     id_stats["native_attacks"] = archetype_stats["native_attacks"]
@@ -1445,6 +1456,15 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
     # positions on the geometry object so turn-0 seeding (engine.session) and any
     # other consumer of ``scene_geometry.starting_positions`` reads the scene.
     # GEOMETRY is a pure stage and no longer seeds these.
+    if scene_geometry is not None and scene_geometry.place_path:
+        from engine.world_db import restore_place_state
+        restore_place_state(
+            scene_geometry.place_path,
+            characters=characters,
+            items=items,
+            starting_positions=scene_starting_positions,
+            scene_geometry=scene_geometry,
+        )
     if scene_geometry is not None:
         scene_geometry.starting_positions = scene_starting_positions
 
@@ -1492,7 +1512,6 @@ def configure_from_place_path(
     place_file_rel = f"scenario/{place_rel}/PLACE.md"
     geometry_file_rel = f"scenario/{place_rel}/GEOMETRY.md"
 
-    _AUTOGEN_SCENES_DIR.mkdir(parents=True, exist_ok=True)
     cfg_path = _AUTOGEN_SCENES_DIR / f"{scene_name}.md"
     cfg_text = (
         f"# Scene Config - {title}\n\n"
@@ -1517,7 +1536,6 @@ def configure_from_place_path(
         "## Scene Notes\n\n"
         "Autogenerated from place data.\n"
     )
-    if not cfg_path.exists() or cfg_path.read_text(encoding="utf-8") != cfg_text:
-        cfg_path.write_text(cfg_text, encoding="utf-8")
-
-    return configure_from_md(cfg_path, game_time=game_time, self_dm=self_dm)
+    return configure_from_md(
+        cfg_path, game_time=game_time, self_dm=self_dm, config_text=cfg_text,
+    )

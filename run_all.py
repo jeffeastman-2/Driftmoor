@@ -35,6 +35,7 @@ from engine.session import (
 from engine.transcript import elaborate_session_from_dir
 from engine.narrator import generate_narrative_from_dir
 from engine.runtime_paths import get_scene_dir, get_session_dir
+from engine.world_db import authored_document_paths, ensure_world_database
 
 SCENES_DIR = Path(__file__).parent / "scenes"
 
@@ -193,9 +194,14 @@ async def run_all(
     scene_filter: str | None = None,
     self_dm: bool = False,
 ) -> None:
-    # Discover scenes: flat .md files in scenes/
-    available = {p.stem for p in SCENES_DIR.iterdir()
-                 if p.is_file() and p.suffix == ".md"}
+    # The world DB is seeded once from authored files. Runtime scene discovery
+    # and document reads use the DB on this and every later restart.
+    ensure_world_database()
+    # Discover scene configs from the DB rather than scanning authored files.
+    available = {
+        Path(doc).stem for doc in authored_document_paths("scenes")
+        if Path(doc).parent.as_posix() == "scenes" and Path(doc).suffix == ".md"
+    }
 
     scene_order = [scene_filter] if scene_filter else sorted(available)
     single_scene = scene_filter is not None
@@ -298,7 +304,8 @@ async def run_all(
         )
         print(f"  Written to {runner.checkpoint_dir / f'{scene_name}_story.txt'}")
 
-        if config.geometry_path is not None and config.geometry_path.exists():
+        from engine.world_db import authored_document_exists
+        if config.geometry_path is not None and authored_document_exists(config.geometry_path):
             _write_runtime_map(
                 geometry_path=config.geometry_path,
                 scene_name=scene_name,

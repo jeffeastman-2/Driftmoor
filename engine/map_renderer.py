@@ -23,6 +23,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from engine.world_db import authored_document_exists, read_authored_text
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 
@@ -216,9 +217,9 @@ def _load_visual_overlays(place_dir: "Path | None") -> list[dict]:
     if place_dir is None:
         return []
     path = place_dir / "VISUALS.md"
-    if not path.is_file():
+    if not authored_document_exists(path):
         return []
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = read_authored_text(path).splitlines()
     out: list[dict] = []
     for i, line in enumerate(lines[:-2]):
         if not line.strip().startswith("|") or "asset" not in line.lower():
@@ -317,8 +318,8 @@ def _zone_tooltip(zname: str, dest: str | None, scenario_root: Path | None) -> s
             title = ""
             try:
                 place_md = scenario_root / dest / "PLACE.md"
-                if place_md.exists():
-                    txt = place_md.read_text(encoding="utf-8")
+                if authored_document_exists(place_md) or place_md.is_file():
+                    txt = read_authored_text(place_md)
                     m = re.search(r"^#\s*PLACE\.md\s*[\-\u2014]\s*(.+)$", txt, re.MULTILINE)
                     if m:
                         title = m.group(1).strip()
@@ -728,7 +729,7 @@ def render_map(
     start_positions: scene-resolved {char_id: (x, y)} to seed turn-0 markers
         (GEOMETRY is a pure stage and carries no placement)
     """
-    text = geometry_path.read_text(encoding="utf-8")
+    text = read_authored_text(geometry_path)
     g = parse_geometry(text)
     visited_places = load_visited_places_from_snapshots(snapshot_dir)
     for landmark, destination in list(g["landmark_destinations"].items()):
@@ -957,7 +958,7 @@ def render_interactive_map_html(
     Each character point includes a tooltip with character id, turn number,
     coordinates, and zone, so path progression can be inspected with mouse-over.
     """
-    text = geometry_path.read_text(encoding="utf-8")
+    text = read_authored_text(geometry_path)
     g = parse_geometry(text)
     visited_places = load_visited_places_from_snapshots(snapshot_dir)
     for landmark, destination in list(g["landmark_destinations"].items()):
@@ -1388,7 +1389,7 @@ def render_turn_slider_html(
     finds it. When omitted, only characters already recorded in the snapshots are
     seeded (so a scene-placed dormant entry never leaks by default).
     """
-    g = parse_geometry(geometry_path.read_text(encoding="utf-8"))
+    g = parse_geometry(read_authored_text(geometry_path))
     visited = {str(place).strip("/") for place in (visited_places or ())}
     for landmark, destination in list(g["landmark_destinations"].items()):
         if destination not in visited:

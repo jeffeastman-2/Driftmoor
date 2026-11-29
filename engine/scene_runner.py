@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 from engine.narrator import generate_narrative_from_dir
 from engine.map_renderer import render_interactive_map_html, render_turn_slider_html
 from engine.runtime_paths import get_scene_dir, get_session_dir
+from engine.world_db import authored_document_exists, read_authored_text
 from engine.spell_resolver import SpellRuntimeState
 from models.character import PlayerCharacter, NPC, Creature
 from models.condition import (
@@ -29,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def load_file(path: Path) -> str:
-    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+    return read_authored_text(path, default="").strip()
 
 
 @dataclass
@@ -366,11 +367,11 @@ async def run_scene(
     # page's self-refresh) follows the fog peeling back in real time.
     _runtime = {"config": config, "scene_name": config.scene_name}
     _on_turn = None
-    if config.geometry_path is not None and config.geometry_path.exists():
+    if config.geometry_path is not None and authored_document_exists(config.geometry_path):
         def _on_turn(_turn_result):
             _cfg = _runtime["config"]
             _geom = _cfg.geometry_path
-            if _geom is None or not _geom.exists():
+            if _geom is None or not authored_document_exists(_geom):
                 return
             _scene_starts = (
                 {cid: (p.x, p.y)
@@ -460,7 +461,7 @@ async def run_scene(
     except Exception as exc:  # noqa: BLE001 - best effort artifact generation
         print(f"  [narrative] failed: {exc}")
 
-    if config.geometry_path is not None and config.geometry_path.exists():
+    if config.geometry_path is not None and authored_document_exists(config.geometry_path):
         _write_runtime_map(
             geometry_path=config.geometry_path,
             scene_name=scene_name,

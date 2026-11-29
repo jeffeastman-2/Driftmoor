@@ -28,6 +28,11 @@ from types import SimpleNamespace
 from typing import AsyncIterator, Optional, TYPE_CHECKING
 
 from engine.initiative import roll_initiative
+from engine.world_db import (
+    authored_document_exists,
+    authored_document_paths,
+    read_authored_text,
+)
 from engine.player_router import RoleContext, ActionIntent, CharacterOutput
 from engine.scene_manager import TurnCycle, TurnResult, RoleSet, CharacterTurnResult
 from engine.dm_agent import Adjudication, Narration
@@ -1781,7 +1786,7 @@ _DRIFTMOOR_PLACES_ROOT = _WORLD_PLACES_ROOT / "driftmoor"
 def _scene_header_aliases(place_file: Path) -> tuple[str, ...]:
     aliases: list[str] = []
     try:
-        text = place_file.read_text(encoding="utf-8")
+        text = read_authored_text(place_file)
     except OSError:
         return ()
     m = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
@@ -1799,7 +1804,7 @@ def _place_identity_metadata(place_file: Path) -> tuple[str, tuple[str, ...]]:
     appended by ``_scene_node_from_place_file`` during migration.
     """
     try:
-        text = place_file.read_text(encoding="utf-8")
+        text = read_authored_text(place_file)
     except OSError:
         return "", ()
     match = re.search(
@@ -1861,12 +1866,14 @@ def _driftmoor_connection_aliases() -> dict[str, tuple[str, ...]]:
     ``rooming house`` aliases so natural enter-phrasing resolves correctly.
     """
     out: dict[str, set[str]] = {}
-    if not _WORLD_PLACES_ROOT.exists():
-        return {}
-
-    for geom_file in sorted(_WORLD_PLACES_ROOT.glob("**/GEOMETRY.md")):
+    repo_root = Path(__file__).resolve().parent.parent
+    geom_files = [
+        repo_root / doc for doc in authored_document_paths("scenario/places")
+        if Path(doc).name == "GEOMETRY.md"
+    ]
+    for geom_file in sorted(geom_files):
         try:
-            text = geom_file.read_text(encoding="utf-8")
+            text = read_authored_text(geom_file)
         except OSError:
             continue
 
@@ -1908,10 +1915,13 @@ def _driftmoor_connection_aliases() -> dict[str, tuple[str, ...]]:
 @lru_cache(maxsize=1)
 def _driftmoor_place_registry() -> tuple[_SceneNode, ...]:
     nodes: list[_SceneNode] = []
-    if not _WORLD_PLACES_ROOT.exists():
-        return tuple(nodes)
     conn_aliases = _driftmoor_connection_aliases()
-    for place_file in sorted(_WORLD_PLACES_ROOT.glob("**/PLACE.md")):
+    repo_root = Path(__file__).resolve().parent.parent
+    place_files = [
+        repo_root / doc for doc in authored_document_paths("scenario/places")
+        if Path(doc).name == "PLACE.md"
+    ]
+    for place_file in sorted(place_files):
         node = _scene_node_from_place_file(place_file)
         if node.place_path:
             extra = conn_aliases.get(node.place_path.lower().strip("/"), ())
@@ -2034,11 +2044,11 @@ def _entry_point_from_target_geometry(
 
     rel = target.removeprefix("places").strip("/")
     geom_path = _WORLD_PLACES_ROOT / rel / "GEOMETRY.md" if rel else _WORLD_PLACES_ROOT / "GEOMETRY.md"
-    if not geom_path.exists():
+    if not authored_document_exists(geom_path):
         return None
 
     try:
-        text = geom_path.read_text(encoding="utf-8")
+        text = read_authored_text(geom_path)
     except OSError:
         return None
 
@@ -2200,10 +2210,10 @@ def _place_source_connections(source_place_path: str) -> tuple[tuple[str, str, f
     rel = source.removeprefix("places").strip("/")
     geom_path = (_WORLD_PLACES_ROOT / rel / "GEOMETRY.md") if rel \
         else (_WORLD_PLACES_ROOT / "GEOMETRY.md")
-    if not geom_path.exists():
+    if not authored_document_exists(geom_path):
         return ()
     try:
-        text = geom_path.read_text(encoding="utf-8")
+        text = read_authored_text(geom_path)
     except OSError:
         return ()
     m = re.search(r"##\s+Connections\b(.*?)(?=\n##\s+\w|\Z)", text, re.DOTALL)
@@ -3047,7 +3057,7 @@ def _answer_place_definition_question(
 
     place_file = _DRIFTMOOR_PLACES_ROOT / Path(node.place_path).relative_to("places/driftmoor") / "PLACE.md"
     try:
-        authored = place_file.read_text(encoding="utf-8")
+        authored = read_authored_text(place_file)
     except OSError:
         return None
     header = re.search(r"^#\s+(?:PLACE\.md\s+[—-]\s*)?(.+?)\s*$", authored, re.MULTILINE)
@@ -4752,6 +4762,14 @@ def _save_turn(
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     path = checkpoint_dir / _checkpoint_filename(turn, game_time)
 
+    _persist_world_state(
+        characters=characters,
+        current_positions=current_positions or {},
+        items=items or {},
+        scene_place_path=scene_place_path,
+        game_time=game_time,
+    )
+
     active = active_characters if active_characters is not None else set(characters.keys())
 
     data = {
@@ -4830,6 +4848,117 @@ def _save_turn(
     }
     path.write_text(json.dumps(data, indent=2, default=str))
     return path
+
+
+def _persist_world_state(
+    *,
+    characters: dict[str, CharacterSession],
+    current_positions: dict,
+    items: dict,
+    scene_place_path: str,
+    game_time: Optional[GameTime] = None,
+) -> None:
+    """Persist the current scene's mutable actors and things to the world DB.
+
+    This is intentionally separate from JSON turn checkpoints: those remain
+    the session-history format during Phase 1, while the DB owns current world
+    state across scene transitions and process restarts.
+    """
+    if not scene_place_path:
+        return
+    from dataclasses import asdict, is_dataclass
+    from engine.world_db import ensure_world_database
+
+    game_clock = None
+    if game_time is not None:
+        game_clock = {
+            "day": game_time.day,
+            "hour": game_time.hour,
+            "minute": game_time.minute,
+            "season": game_time.season,
+        }
+    updates: list[dict] = []
+    for item_id, item in (items or {}).items():
+        position = getattr(item, "position", None)
+        carry_state = getattr(item, "carry", None)
+        if is_dataclass(carry_state):
+            carry_state = asdict(carry_state)
+        weapon = getattr(item, "weapon", None)
+        armor = getattr(item, "armor", None)
+        interactions = getattr(item, "interactions", []) or []
+        effects = getattr(item, "effects", []) or []
+        definition = {
+            "id": str(item_id),
+            "description": getattr(item, "description", ""),
+            "pickable": bool(getattr(item, "pickable", False)),
+            "flavor_only": bool(getattr(item, "flavor_only", False)),
+            "pressable": bool(getattr(item, "pressable", False)),
+            "quest_item_for": getattr(item, "quest_item_for", None),
+            "extra_facts": list(getattr(item, "extra_facts", []) or []),
+            "size_ft": getattr(item, "size_ft", 0.0),
+            "weight_lb": getattr(item, "weight_lb", 0.0),
+            "appearance_bands": getattr(item, "appearance_bands", {}) or {},
+            "interactions": [
+                asdict(value) if is_dataclass(value) else value
+                for value in interactions
+            ],
+            "weapon_spec": getattr(item, "weapon_spec", None),
+            "weapon": asdict(weapon) if is_dataclass(weapon) else None,
+            "armor": asdict(armor) if is_dataclass(armor) else None,
+            "label": getattr(item, "label", ""),
+            "emoji": getattr(item, "emoji", ""),
+            "owner": getattr(item, "owner", None),
+            "affordances": sorted(getattr(item, "affordances", set()) or set()),
+            "effects": [
+                asdict(value) if is_dataclass(value) else value
+                for value in effects
+            ],
+            "quantity": getattr(item, "quantity", 1),
+            "contents": getattr(item, "contents", []) or [],
+            "capacity": getattr(item, "capacity", ""),
+        }
+        updates.append({
+            "entity_type": "item",
+            "entity_id": str(item_id),
+            "place_id": scene_place_path,
+            "event_type": "item_state_changed",
+            "state": {
+                "holder": getattr(item, "holder", None),
+                "owner": getattr(item, "owner", None),
+                "x": getattr(position, "x", None),
+                "y": getattr(position, "y", None),
+                "z": getattr(position, "z", None),
+                "zone": getattr(item, "zone", None),
+                "state": getattr(item, "state", {}) or {},
+                "carry_state": carry_state,
+                "discovered_by": sorted(getattr(item, "discovered_by", set()) or set()),
+                "definition": definition,
+                "game_clock": game_clock,
+            },
+        })
+
+    for character_id, pos in (current_positions or {}).items():
+        cs = characters.get(character_id)
+        if cs is None:
+            continue
+        char = cs.character
+        updates.append({
+            "entity_type": "character",
+            "entity_id": str(character_id),
+            "place_id": scene_place_path,
+            "event_type": "character_state_changed",
+            "state": {
+                "x": float(pos[0]),
+                "y": float(pos[1]),
+                "zone": str(pos[2] or ""),
+                "inventory": list(getattr(char, "inventory", []) or []),
+                "current_hp": getattr(char, "current_hp", getattr(char, "hp", None)),
+                "wielded": list(getattr(cs, "wielded", []) or []),
+                "held_items": list(getattr(cs, "held_items", []) or []),
+                "game_clock": game_clock,
+            },
+        })
+    ensure_world_database().save_states(updates)
 
 
 # ---------------------------------------------------------------------------
@@ -8646,6 +8775,18 @@ async def iter_session(
             actor_id, target_scene_name, actor_from_pos, source_scene_name, source_place_path = pending_scene_transition
             actor_cs = characters.get(actor_id)
             if actor_cs is not None:
+                # Preserve loose items and actor state in the source place
+                # before replacing its scene-local item/cast dictionaries.
+                _persist_world_state(
+                    characters=characters,
+                    current_positions=current_positions,
+                    items=items or {},
+                    scene_place_path=(
+                        getattr(scene_geometry, "place_path", "")
+                        if scene_geometry is not None else source_place_path
+                    ),
+                    game_time=game_time,
+                )
                 from engine.md_loader import configure_from_place_path
                 from engine.activation import initial_dormant_set
                 from engine.puzzles import PuzzleRegistry

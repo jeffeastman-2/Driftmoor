@@ -5,6 +5,11 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from engine.world_db import (
+    authored_document_exists,
+    authored_document_paths,
+    read_authored_text,
+)
 from models.place import Place
 
 
@@ -109,18 +114,24 @@ def load_place(
     model field without making a migrated place depend on an obsolete file.
     """
     place_path = directory / "PLACE.md"
-    place_raw = place_path.read_text(encoding="utf-8")
+    place_raw = read_authored_text(place_path)
     zones_dir = directory / "zones"
-    zone_paths = sorted(p for p in zones_dir.glob("*.md") if p.is_file())
+    repo_root = Path(__file__).resolve().parent.parent
+    zone_paths = [
+        repo_root / doc for doc in authored_document_paths(zones_dir)
+        if (repo_root / doc).parent == zones_dir.resolve()
+    ]
+    if not zone_paths:
+        zone_paths = sorted(p for p in zones_dir.glob("*.md") if p.is_file())
     contents_path = directory / "CONTENTS.md"
     if zone_paths:
         contents_raw = "\n\n---\n\n".join(
-            path.read_text(encoding="utf-8") for path in zone_paths
+            read_authored_text(path) for path in zone_paths
         )
     else:
         contents_raw = (
-            contents_path.read_text(encoding="utf-8")
-            if contents_path.exists()
+            read_authored_text(contents_path)
+            if authored_document_exists(contents_path)
             else ""
         )
 
@@ -148,8 +159,40 @@ def load_place(
 def load_all_places(places_dir: Path) -> list[Place]:
     """Recursively load all places from the scenario/places directory tree."""
     places: list[Place] = []
-    _load_recursive(places_dir, parent_id=None, place_id="region", places=places)
+    root = Path(places_dir).resolve()
+    repo_root = Path(__file__).resolve().parent.parent
+    place_dirs = {
+        (repo_root / doc).parent
+        for doc in authored_document_paths(root)
+        if Path(doc).name == "PLACE.md"
+    }
+    if place_dirs:
+        _load_recursive_db(root, parent_id=None, place_id="region", places=places,
+                           place_dirs=place_dirs)
+    else:
+        _load_recursive(places_dir, parent_id=None, place_id="region", places=places)
     return places
+
+
+def _load_recursive_db(
+    directory: Path,
+    parent_id: str | None,
+    place_id: str,
+    places: list[Place],
+    place_dirs: set[Path],
+) -> None:
+    if directory not in place_dirs:
+        return
+    place = load_place(directory, place_id=place_id, parent_id=parent_id)
+    places.append(place)
+    children = sorted(
+        child for child in place_dirs if child.parent == directory
+    )
+    for child in children:
+        _load_recursive_db(
+            child, parent_id=place.id, place_id=child.name,
+            places=places, place_dirs=place_dirs,
+        )
 
 
 def _load_recursive(
@@ -160,7 +203,7 @@ def _load_recursive(
 ) -> None:
     """Walk the directory tree, loading each PLACE.md found."""
     place_path = directory / "PLACE.md"
-    if not place_path.exists():
+    if not authored_document_exists(place_path):
         return
 
     place = load_place(directory, place_id=place_id, parent_id=parent_id)

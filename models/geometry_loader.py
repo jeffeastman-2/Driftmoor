@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from engine.world_db import read_authored_text
 from models.space_time import (
     Position, Polygon, SceneGeometry, MagicalBoundary,
 )
@@ -720,7 +721,7 @@ def _parse_boundaries(text: str) -> list[MagicalBoundary]:
 
 def load_geometry(path: Path) -> SceneGeometry:
     """Load a GEOMETRY.md file and return a SceneGeometry instance."""
-    text = path.read_text(encoding="utf-8")
+    text = read_authored_text(path)
     data = parse_geometry_md(text)
     return SceneGeometry(
         name=data["name"],
@@ -748,7 +749,7 @@ def load_geometry_full(path: Path) -> tuple[SceneGeometry, list[MagicalBoundary]
     (Character placement is a scene concern now — see ``scenes/<scene>.md`` and
     ``md_loader`` — so it is not returned here.)
     """
-    text = path.read_text(encoding="utf-8")
+    text = read_authored_text(path)
     data = parse_geometry_md(text)
     geometry = SceneGeometry(
         name=data["name"],

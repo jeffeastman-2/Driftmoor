@@ -514,7 +514,11 @@ async def handle_map_visuals(request: web.Request) -> web.Response:
         records.append(rec)
 
     authored_positions = set()
-    place_text = place_path.read_text(encoding="utf-8") if place_path.is_file() else ""
+    from engine.world_db import authored_document_exists, read_authored_text
+    place_text = (
+        read_authored_text(place_path)
+        if authored_document_exists(place_path) or place_path.is_file() else ""
+    )
     initial_section = re.search(
         r"##\s+Initial Positions\b(.*?)(?=\n##\s+|\Z)", place_text, re.DOTALL
     )

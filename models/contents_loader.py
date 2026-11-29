@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from engine.world_db import authored_document_paths, read_authored_text
 from models.item import SIZE_KEYWORDS_FT, Interaction, Item
 from models.puzzle import PuzzleEffect, PuzzleSpec
 
@@ -559,7 +560,7 @@ def load_contents(path: Path) -> dict[str, Item]:
     The Item objects do NOT have ``position``, ``zone``, or ``label``
     populated — use ``load_contents_with_geometry`` for that.
     """
-    text = Path(path).read_text(encoding="utf-8")
+    text = read_authored_text(path)
     parsed = parse_contents_md(text)
     return parsed["items"]
 
@@ -569,16 +570,24 @@ def load_puzzles(path: Path) -> dict[str, PuzzleSpec]:
 
     Returns ``{puzzle_id: PuzzleSpec}`` (empty when the file has no puzzles).
     """
-    text = Path(path).read_text(encoding="utf-8")
+    text = read_authored_text(path)
     return parse_puzzles(text)
 
 
 def load_zone_puzzles(zones_dir: Path) -> dict[str, PuzzleSpec]:
     """Load and merge ``## Puzzles`` sections from ``zones/*.md``."""
     puzzles: dict[str, PuzzleSpec] = {}
-    for zone_path in sorted(Path(zones_dir).glob("*.md")):
+    zones_path = Path(zones_dir)
+    repo_root = Path(__file__).resolve().parent.parent
+    zone_paths = [
+        repo_root / doc for doc in authored_document_paths(zones_path)
+        if (repo_root / doc).parent == zones_path
+    ]
+    if not zone_paths:
+        zone_paths = sorted(zones_path.glob("*.md"))
+    for zone_path in sorted(zone_paths):
         for puzzle_id, spec in parse_puzzles(
-            zone_path.read_text(encoding="utf-8")
+            read_authored_text(zone_path)
         ).items():
             if puzzle_id in puzzles:
                 raise ValueError(
@@ -778,13 +787,19 @@ def load_zone_contents_with_geometry(
     from models.space_time import Position  # local import to avoid cycle
 
     zones_path = Path(zones_dir)
-    zone_files = sorted(p for p in zones_path.glob("*.md") if p.is_file())
+    repo_root = Path(__file__).resolve().parent.parent
+    zone_files = [
+        repo_root / doc for doc in authored_document_paths(zones_path)
+        if (repo_root / doc).parent == zones_path
+    ]
+    if not zone_files:
+        zone_files = sorted(p for p in zones_path.glob("*.md") if p.is_file())
     if not zone_files:
         raise ValueError(f"No zone markdown files found under: {zones_path}")
 
     items: dict[str, Item] = {}
     for zone_file in zone_files:
-        parsed = parse_zone_md(zone_file.read_text(encoding="utf-8"))
+        parsed = parse_zone_md(read_authored_text(zone_file))
         for item_id, item in parsed.items():
             if item_id in items:
                 raise ValueError(
@@ -793,7 +808,7 @@ def load_zone_contents_with_geometry(
                 )
             items[item_id] = item
 
-    geometry_text = Path(geometry_path).read_text(encoding="utf-8")
+    geometry_text = read_authored_text(geometry_path)
     geom_items = _parse_geometry_items_table(geometry_text)
 
     zones_only = set(items) - set(geom_items)
@@ -840,7 +855,7 @@ def load_contents_with_geometry(
     from models.space_time import Position  # local import to avoid cycle
 
     items = load_contents(Path(contents_path))
-    geometry_text = Path(geometry_path).read_text(encoding="utf-8")
+    geometry_text = read_authored_text(geometry_path)
     geom_items = _parse_geometry_items_table(geometry_text)
 
     contents_only = set(items) - set(geom_items)

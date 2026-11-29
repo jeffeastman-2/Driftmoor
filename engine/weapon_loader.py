@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from engine.world_db import read_authored_text
 from models.weapon import Weapon, Armor
 from models.currency import parse_coins
 
@@ -40,7 +41,7 @@ def _parse_md_table(text: str) -> list[dict[str, str]]:
 
 def load_weapons(weapons_md: Path) -> dict[str, Weapon]:
     """Parse WEAPONS.md and return {weapon_id: Weapon}."""
-    text = weapons_md.read_text(encoding="utf-8") if weapons_md.exists() else ""
+    text = read_authored_text(weapons_md, default="")
     result: dict[str, Weapon] = {}
     for row in _parse_md_table(text):
         wid = row.get("id", "").strip()
@@ -86,7 +87,7 @@ def load_weapons(weapons_md: Path) -> dict[str, Weapon]:
 
 def load_armors(armor_md: Path) -> dict[str, Armor]:
     """Parse ARMOR.md and return {armor_id: Armor}."""
-    text = armor_md.read_text(encoding="utf-8") if armor_md.exists() else ""
+    text = read_authored_text(armor_md, default="")
     result: dict[str, Armor] = {}
     for row in _parse_md_table(text):
         aid = row.get("id", "").strip()

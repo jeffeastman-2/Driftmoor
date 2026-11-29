@@ -21,9 +21,10 @@ def main():
     from env_boot import load_project_dotenv
     load_project_dotenv()  # pick up a project-root .env (BOT_TOKEN, CHAT_ID, ...)
     scenes_dir = Path(__file__).parent / "scenes"
+    from engine.world_db import authored_document_paths
     available = sorted(
-        p.stem for p in scenes_dir.iterdir()
-        if p.is_file() and p.suffix == ".md"
+        Path(doc).stem for doc in authored_document_paths("scenes")
+        if Path(doc).parent.as_posix() == "scenes" and Path(doc).suffix == ".md"
     )
 
     argv = list(sys.argv[1:])
@@ -70,7 +71,7 @@ def main():
     num_turns = int(argv[1]) if len(argv) > 1 else None
 
     config_path = scenes_dir / f"{scene_name}.md"
-    if not config_path.exists():
+    if scene_name not in available:
         print(f"Unknown scene: {scene_name}")
         print(f"Available scenes: {', '.join(available)}")
         sys.exit(1)

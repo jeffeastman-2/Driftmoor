@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+
+from engine.world_db import authored_document_exists, read_authored_text
 from typing import Optional
 
 from models.condition import DIMENSIONS
@@ -144,10 +146,10 @@ def load_catalog(path: Path, default_kind: str = "eat") -> dict[str, Thing]:
     ``affordances`` is canonical; ``kind`` remains a compatibility alias for
     older CONSUMABLES/CONTAINERS tables pending their migration.
     """
-    if not path.exists():
+    if not authored_document_exists(path) and not path.exists():
         return {}
     lib: dict[str, Thing] = {}
-    for row in _parse_table(path.read_text()):
+    for row in _parse_table(read_authored_text(path, default="")):
         cid = (row.get("id") or "").strip()
         if not cid:
             continue

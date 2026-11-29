@@ -269,7 +269,15 @@ input box. **Telegram** (`engine/telegram_transport.py`) is also supported.
 
 Each turn checkpoints to `runtime/state/<session>/` (JSON + a regenerated
 `<scene>_map.html`). Runs can be **resumed** (`--resume`) and **spectated** live.
-`runtime/` is gitignored. Session transcripts are the primary record of play.
+The first startup of a world imports authored Markdown from `scenario/` and
+`scenes/` into `runtime/worlds/<world-id>/world.sqlite3`. Later starts open that
+same database without reimporting Markdown; current item and character state is
+stored there so it survives leaving and re-entering a place. Set
+`DRIFTMOOR_WORLD_ID` to select a campaign database, or `DRIFTMOOR_WORLD_DB` to
+provide an explicit database path. Turn JSON checkpoints remain separate and
+unchanged in this phase. `runtime/` is gitignored. Session transcripts are the
+primary record of play. See [the world database schema reference](docs/world-database-schema.md)
+for table and index roles.
 
 ---
 
@@ -327,7 +335,7 @@ Driftmoor/
 ├── specs/                 # format + subsystem specifications (see specs/README.md)
 ├── docs/                  # design plans (LATN integration, economy, ...)
 ├── tests/                 # ~1,400 pytest tests
-└── runtime/               # gitignored: checkpoints, maps, logs, unknown_words.json
+└── runtime/               # gitignored: world DBs, checkpoints, maps, logs
 ```
 
 ---

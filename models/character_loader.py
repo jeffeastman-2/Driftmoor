@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from engine.world_db import authored_document_paths, read_authored_text
 from models.character import Character, Creature, PlayerCharacter, NPC
 from models.currency import parse_coins
 from models.spellcasting import parse_spellcasting
@@ -296,9 +297,10 @@ def parse_family_md(text: str) -> dict:
 
 def load_player_character(directory: Path) -> PlayerCharacter:
     """Load a PlayerCharacter from a directory with IDENTITY.md + SOUL.md."""
-    identity_raw = (directory / "IDENTITY.md").read_text(encoding="utf-8")
+    identity_raw = read_authored_text(directory / "IDENTITY.md")
     soul_path = directory / "SOUL.md"
-    soul_raw = soul_path.read_text(encoding="utf-8") if soul_path.exists() else ""
+    from engine.world_db import authored_document_exists
+    soul_raw = read_authored_text(soul_path, default="") if authored_document_exists(soul_path) else ""
 
     p = parse_player_identity(identity_raw)
 
@@ -338,9 +340,10 @@ def load_player_character(directory: Path) -> PlayerCharacter:
 
 def load_npc(directory: Path, character_type: str = "npc") -> NPC:
     """Load an NPC from a directory with IDENTITY.md + SOUL.md."""
-    identity_raw = (directory / "IDENTITY.md").read_text(encoding="utf-8")
+    identity_raw = read_authored_text(directory / "IDENTITY.md")
     soul_path = directory / "SOUL.md"
-    soul_raw = soul_path.read_text(encoding="utf-8") if soul_path.exists() else ""
+    from engine.world_db import authored_document_exists
+    soul_raw = read_authored_text(soul_path, default="") if authored_document_exists(soul_path) else ""
 
     p = parse_npc_identity(identity_raw)
     if p.get("stat_block_file"):
@@ -351,11 +354,12 @@ def load_npc(directory: Path, character_type: str = "npc") -> NPC:
         )
         repo_root = scenario_ancestor.parent if scenario_ancestor else directory
         stat_path = repo_root / p["stat_block_file"]
-        if not stat_path.exists():
+        from engine.world_db import authored_document_exists
+        if not authored_document_exists(stat_path):
             raise FileNotFoundError(
                 f"NPC '{directory.name}' stat block not found: {stat_path}"
             )
-        template = parse_creature_md(stat_path.read_text(encoding="utf-8"))
+        template = parse_creature_md(read_authored_text(stat_path))
         p["hp"] = p["hp"] or template["hp"]
         p["ac"] = p["ac"] or template["ac"]
         for attr in (
@@ -397,7 +401,7 @@ def load_npc(directory: Path, character_type: str = "npc") -> NPC:
 
 def load_family_npc(filepath: Path) -> NPC:
     """Load an NPC from a single markdown file (e.g. haversteads/davin.md)."""
-    text = filepath.read_text(encoding="utf-8")
+    text = read_authored_text(filepath)
     p = parse_family_md(text)
 
     return NPC(
@@ -418,6 +422,39 @@ def load_family_npc(filepath: Path) -> NPC:
 def load_all_characters(people_dir: Path) -> list[Character]:
     """Load all characters from the scenario/people directory tree."""
     characters: list[Character] = []
+
+    repo_root = Path(__file__).resolve().parent.parent
+    docs = [
+        repo_root / doc for doc in authored_document_paths(people_dir)
+        if (repo_root / doc).suffix == ".md"
+    ]
+    if docs:
+        people_root = Path(people_dir).resolve()
+        identity_dirs = {
+            path.parent for path in docs if path.name == "IDENTITY.md"
+        }
+        players_root = people_root / "players"
+        npcs_root = people_root / "npcs"
+        for directory in sorted(identity_dirs):
+            if directory.is_relative_to(players_root):
+                characters.append(load_player_character(directory))
+            elif directory.is_relative_to(npcs_root):
+                kind = "family" if "haversteads" in directory.parts else "npc"
+                characters.append(load_npc(directory, character_type=kind))
+
+        family_root = npcs_root / "haversteads"
+        migrated_ids = {
+            directory.name for directory in identity_dirs
+            if directory.parent == family_root
+        }
+        for profile in sorted(
+            path for path in docs
+            if path.parent == family_root and path.name != "IDENTITY.md"
+            and path.name != "SOUL.md"
+        ):
+            if profile.stem not in migrated_ids:
+                characters.append(load_family_npc(profile))
+        return characters
 
     # Players
     players_dir = people_dir / "players"
@@ -588,7 +625,7 @@ def parse_creature_md(text: str) -> dict:
 
 def load_creature(filepath: Path) -> Creature:
     """Load a creature template from a single markdown stat-block file."""
-    text = filepath.read_text(encoding="utf-8")
+    text = read_authored_text(filepath)
     p = parse_creature_md(text)
     creature_id = filepath.parent.name if filepath.name.upper() == "CREATURE.MD" else filepath.stem
 
@@ -631,8 +668,15 @@ def load_all_creatures(creatures_dir: Path) -> list[Creature]:
     """
     creatures: list[Creature] = []
     seen: dict[str, Path] = {}
-    if creatures_dir.exists():
-        for creature_file in sorted(creatures_dir.rglob("CREATURE.md")):
+    repo_root = Path(__file__).resolve().parent.parent
+    files = [
+        repo_root / doc for doc in authored_document_paths(creatures_dir)
+        if Path(doc).name == "CREATURE.md"
+    ]
+    if not files:
+        files = sorted(creatures_dir.rglob("CREATURE.md")) if creatures_dir.exists() else []
+    if files:
+        for creature_file in sorted(files):
             creature_id = creature_file.parent.name
             if creature_id in seen:
                 raise ValueError(

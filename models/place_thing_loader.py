@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from engine.world_db import authored_document_paths, read_authored_text
 from models.thing import Thing
 
 
@@ -63,8 +64,16 @@ def load_place_things(places_root: Path) -> list[Thing]:
     """Load every row under ``## Runtime Things`` below ``places_root``."""
     things: list[Thing] = []
     seen: set[str] = set()
-    for path in sorted(places_root.rglob("CONTENTS.md")):
-        text = path.read_text(encoding="utf-8")
+    places_root = Path(places_root).resolve()
+    repo_root = Path(__file__).resolve().parent.parent
+    paths = [
+        repo_root / doc for doc in authored_document_paths(places_root)
+        if Path(doc).name == "CONTENTS.md"
+    ]
+    if not paths:
+        paths = sorted(places_root.rglob("CONTENTS.md"))
+    for path in sorted(paths):
+        text = read_authored_text(path)
         rows = _table(_section(text, "Runtime Things"))
         details = _details(text)
         if not rows:
