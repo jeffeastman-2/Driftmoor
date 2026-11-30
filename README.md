@@ -277,7 +277,10 @@ stored there so it survives leaving and re-entering a place. Set
 provide an explicit database path. Turn JSON checkpoints remain separate and
 unchanged in this phase. `runtime/` is gitignored. Session transcripts are the
 primary record of play. See [the world database schema reference](docs/world-database-schema.md)
-for table and index roles.
+for current table and index roles. The initial shared character import is
+described in [the character ontology schema](docs/character-ontology-schema.md).
+The nested zone and 3D-capable geography schema is described in
+[the place ontology schema](docs/place-ontology-schema.md).
 
 ---
 

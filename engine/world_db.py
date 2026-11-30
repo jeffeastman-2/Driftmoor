@@ -25,7 +25,7 @@ from typing import Iterator
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCENARIO_ROOT = REPO_ROOT / "scenario"
 SCENES_ROOT = REPO_ROOT / "scenes"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _world_db_path() -> Path:
@@ -78,32 +78,41 @@ class WorldDatabase:
             complete = db.execute(
                 "SELECT 1 FROM world_meta WHERE key = 'bootstrapped_at'"
             ).fetchone()
-            if complete:
-                return False
-            authored_paths = self._authored_paths()
-            if not authored_paths:
-                raise RuntimeError(
-                    f"No authored Markdown found under {SCENARIO_ROOT} or {SCENES_ROOT}"
-                )
-            now = _utc_now()
-            for path in authored_paths:
-                relative = path.relative_to(REPO_ROOT).as_posix()
-                content = path.read_text(encoding="utf-8")
-                digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+            if not complete:
+                authored_paths = self._authored_paths()
+                if not authored_paths:
+                    raise RuntimeError(
+                        f"No authored Markdown found under {SCENARIO_ROOT} or {SCENES_ROOT}"
+                    )
+                now = _utc_now()
+                for path in authored_paths:
+                    relative = path.relative_to(REPO_ROOT).as_posix()
+                    content = path.read_text(encoding="utf-8")
+                    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+                    db.execute(
+                        """INSERT OR REPLACE INTO authored_documents
+                           (path, content, sha256, imported_at)
+                           VALUES (?, ?, ?, ?)""",
+                        (relative, content, digest, now),
+                    )
                 db.execute(
-                    """INSERT OR REPLACE INTO authored_documents
-                       (path, content, sha256, imported_at)
-                       VALUES (?, ?, ?, ?)""",
-                    (relative, content, digest, now),
+                    "INSERT INTO world_meta(key, value) VALUES (?, ?)",
+                    ("bootstrapped_at", now),
                 )
-            db.execute(
-                "INSERT INTO world_meta(key, value) VALUES (?, ?)",
-                ("bootstrapped_at", now),
-            )
-            db.execute(
-                "INSERT INTO world_meta(key, value) VALUES (?, ?)",
-                ("authored_document_count", str(len(authored_paths))),
-            )
+                db.execute(
+                    "INSERT INTO world_meta(key, value) VALUES (?, ?)",
+                    ("authored_document_count", str(len(authored_paths))),
+                )
+
+            structured = db.execute(
+                "SELECT 1 FROM world_meta WHERE key = 'structured_content_imported_at'"
+            ).fetchone()
+            if not structured:
+                self._import_structured_content(db)
+                db.execute(
+                    "INSERT INTO world_meta(key, value) VALUES (?, ?)",
+                    ("structured_content_imported_at", _utc_now()),
+                )
         return created
 
     def _authored_paths(self) -> list[Path]:
@@ -112,6 +121,478 @@ class WorldDatabase:
             if root.is_dir():
                 paths.extend(path for path in root.rglob("*.md") if path.is_file())
         return sorted(set(paths), key=lambda path: path.relative_to(REPO_ROOT).as_posix())
+
+    def _import_structured_content(self, db: sqlite3.Connection) -> None:
+        """Populate the first typed actor/place records from the DB's source texts."""
+        documents = {
+            str(row["path"]): str(row["content"])
+            for row in db.execute(
+                "SELECT path, content FROM authored_documents ORDER BY path"
+            )
+        }
+        now = _utc_now()
+
+        from models.character_loader import (
+            parse_creature_md,
+            parse_family_md,
+            parse_npc_identity,
+            parse_player_identity,
+        )
+
+        parsed_identities: dict[str, dict] = {}
+        for path, content in documents.items():
+            if not path.startswith(("scenario/animals/", "scenario/people/", "scenario/creatures/")):
+                continue
+            if Path(path).name != "IDENTITY.md":
+                continue
+            parsed = (
+                parse_player_identity(content)
+                if "/players/" in path
+                else parse_npc_identity(content)
+            )
+            parsed_identities[path] = parsed
+            db.execute(
+                """INSERT OR IGNORE INTO identity_profiles
+                   (identity_id, source_path, parsed_json, source_text, imported_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    path, path,
+                    json.dumps(parsed, ensure_ascii=False, sort_keys=True, default=str),
+                    content, now,
+                ),
+            )
+
+        for path, content in documents.items():
+            if not path.startswith(("scenario/animals/", "scenario/people/", "scenario/creatures/")):
+                continue
+            if Path(path).name != "SOUL.md":
+                continue
+            db.execute(
+                """INSERT OR IGNORE INTO soul_profiles
+                   (soul_id, source_path, instructions, imported_at)
+                   VALUES (?, ?, ?, ?)""",
+                (path, path, content.strip(), now),
+            )
+
+        # Legacy Haverstead profiles are individual characters too, even though
+        # they have not yet been split into IDENTITY.md and SOUL.md files.
+        legacy_family: dict[str, tuple[str, dict]] = {}
+        family_root = "scenario/people/npcs/haversteads/"
+        for path, content in documents.items():
+            if not path.startswith(family_root) or Path(path).suffix.lower() != ".md":
+                continue
+            if Path(path).name in {"IDENTITY.md", "SOUL.md"}:
+                continue
+            parsed = parse_family_md(content)
+            legacy_family[path] = (content, parsed)
+            db.execute(
+                """INSERT OR IGNORE INTO identity_profiles
+                   (identity_id, source_path, parsed_json, source_text, imported_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    path, path,
+                    json.dumps(parsed, ensure_ascii=False, sort_keys=True, default=str),
+                    content, now,
+                ),
+            )
+
+        species_templates: dict[str, str] = {}
+        for path, content in documents.items():
+            if not path.startswith("scenario/creatures/") or Path(path).name != "CREATURE.md":
+                continue
+            parsed = parse_creature_md(content)
+            template_id = Path(path).parent.relative_to("scenario").as_posix()
+            sibling_dir = Path(path).parent.as_posix()
+            identity_path = f"{sibling_dir}/IDENTITY.md"
+            soul_path = f"{sibling_dir}/SOUL.md"
+            identity_data = parsed_identities.get(identity_path, {})
+            species_name = _species_name(identity_data.get("race"))
+            type_name = _creature_type_name(parsed.get("race", ""))
+            if not species_name:
+                # A standalone creature definition names a species. Variants
+                # use their companion identity (e.g. Drow Mage -> Drow).
+                if "/npc_archetypes/" not in path:
+                    species_name = str(parsed.get("name") or Path(path).parent.name)
+            species_id = _ensure_species(db, species_name, type_name, path) if species_name else ""
+            creature_type_id = _ensure_creature_type(db, type_name) if type_name else None
+            if species_id:
+                species_templates.setdefault(species_id, template_id)
+            db.execute(
+                """INSERT OR IGNORE INTO character_templates
+                   (template_id, name, species_id, creature_type_id, source_path,
+                    profile_json, identity_id, soul_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    template_id,
+                    str(parsed.get("name") or Path(path).parent.name),
+                    species_id or None,
+                    creature_type_id,
+                    path,
+                    json.dumps(parsed, ensure_ascii=False, sort_keys=True, default=str),
+                    identity_path if identity_path in parsed_identities else None,
+                    soul_path if soul_path in documents else None,
+                ),
+            )
+
+        # Characters share one table regardless of whether their source files
+        # were under animals/, people/players/, or people/npcs/.
+        for path, parsed in parsed_identities.items():
+            if not path.startswith(("scenario/animals/", "scenario/people/")):
+                continue
+            name = str(parsed.get("name") or Path(path).parent.name)
+            species_name = _species_name(parsed.get("race"))
+            species_id = (
+                _ensure_species(
+                    db, species_name, _default_creature_type(species_name), path,
+                )
+                if species_name else None
+            )
+            template_id = species_templates.get(species_id or "")
+            soul_path = f"{Path(path).parent.as_posix()}/SOUL.md"
+            character_id = Path(path).parent.name
+            profile_json = json.dumps(parsed, ensure_ascii=False, sort_keys=True, default=str)
+            db.execute(
+                """INSERT OR IGNORE INTO characters
+                   (character_id, display_name, species_id, template_id,
+                    identity_id, soul_id, source_path, profile_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    character_id, name, species_id, template_id, path,
+                    soul_path if soul_path in documents else None, path, profile_json,
+                ),
+            )
+            inserted = db.execute(
+                "SELECT 1 FROM characters WHERE character_id = ? AND source_path = ?",
+                (character_id, path),
+            ).fetchone()
+            if inserted:
+                _import_character_classes(db, character_id, path, documents[path])
+
+        for path, (_content, parsed) in legacy_family.items():
+            character_id = Path(path).stem
+            name = str(parsed.get("name") or character_id)
+            db.execute(
+                """INSERT OR IGNORE INTO characters
+                   (character_id, display_name, identity_id, source_path, profile_json)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    character_id, name, path, path,
+                    json.dumps(parsed, ensure_ascii=False, sort_keys=True, default=str),
+                ),
+            )
+
+        self._import_place_records(db, documents, parsed_identities, species_templates, now)
+
+    def _import_place_records(
+        self,
+        db: sqlite3.Connection,
+        documents: dict[str, str],
+        parsed_identities: dict[str, dict],
+        species_templates: dict[str, str],
+        now: str,
+    ) -> None:
+        """Import logical place hierarchy and authored resident instances."""
+        place_docs = {
+            path: content for path, content in documents.items()
+            if path.startswith("scenario/places/") and Path(path).name == "PLACE.md"
+        }
+        db.execute(
+            """INSERT OR IGNORE INTO zones
+               (zone_id, parent_zone_id, zone_kind, name, description, metadata_json)
+               VALUES ('places', NULL, 'world', 'World', '', '{}')"""
+        )
+        for path in sorted(place_docs, key=lambda item: (item.count("/"), item)):
+            place_dir = Path(path).parent
+            relative_path = place_dir.relative_to("scenario/places")
+            relative = relative_path.as_posix()
+            zone_id = "places" if relative == "." else f"places/{relative}"
+            parent_relative = relative_path.parent.as_posix()
+            parent_path = (
+                "scenario/places/PLACE.md" if parent_relative == "."
+                else f"scenario/places/{parent_relative}/PLACE.md"
+            )
+            parent_id = (
+                "places" if parent_relative == "." else f"places/{parent_relative}"
+            ) if (
+                parent_path in place_docs and zone_id != "places"
+            ) else "places"
+            title = _document_title(place_docs[path], fallback=place_dir.name)
+            description = _markdown_section(place_docs[path], "Description and Atmosphere")
+            if zone_id != "places":
+                db.execute(
+                    """INSERT OR IGNORE INTO zones
+                       (zone_id, parent_zone_id, zone_kind, name, description,
+                        source_path, metadata_json)
+                       VALUES (?, ?, 'place', ?, ?, ?, '{}')""",
+                    (zone_id, parent_id, title, description, path),
+                )
+            facts = _markdown_bullets(_markdown_section(place_docs[path], "Shared Facts"))
+            facts.extend(_markdown_bullets(_markdown_section(place_docs[path], "Lore")))
+            for order, fact in enumerate(facts):
+                fact_id = f"{zone_id}#fact-{order + 1}"
+                db.execute(
+                    """INSERT OR IGNORE INTO zone_facts
+                       (fact_id, zone_id, fact_text, visibility, source_path, source_order)
+                       VALUES (?, ?, ?, 'shared', ?, ?)""",
+                    (fact_id, zone_id, fact, path, order),
+                )
+
+        for path, content in place_docs.items():
+            place_dir = Path(path).parent
+            relative = place_dir.relative_to("scenario/places").as_posix()
+            zone_id = "places" if relative == "." else f"places/{relative}"
+            for child_name, child_description in _place_zone_sections(content).items():
+                child_id = f"{zone_id}#{_slug(child_name)}"
+                db.execute(
+                    """INSERT OR IGNORE INTO zones
+                       (zone_id, parent_zone_id, zone_kind, name, description,
+                        source_path, metadata_json)
+                       VALUES (?, ?, 'subzone', ?, ?, ?, '{}')""",
+                    (child_id, zone_id, child_name, child_description, path),
+                )
+            resident_sections = _resident_character_sections(content)
+            for character_id, config in resident_sections.items():
+                identity_path = config.get("identity_file", "").strip()
+                soul_path = config.get("soul_file", "").strip()
+                creature_path = (
+                    config.get("creature_file", "")
+                    or config.get("stat_block_file", "")
+                ).strip()
+                template_id = (
+                    Path(creature_path).parent.relative_to("scenario").as_posix()
+                    if creature_path.startswith("scenario/creatures/") else None
+                )
+                if template_id and not db.execute(
+                    "SELECT 1 FROM character_templates WHERE template_id = ?",
+                    (template_id,),
+                ).fetchone():
+                    template_id = None
+                identity_data = parsed_identities.get(identity_path, {})
+                species_name = _species_name(identity_data.get("race"))
+                species_id = (
+                    _ensure_species(
+                        db, species_name, _default_creature_type(species_name), identity_path,
+                    )
+                    if species_name else None
+                )
+                if species_id is None and template_id:
+                    row = db.execute(
+                        "SELECT species_id FROM character_templates WHERE template_id = ?",
+                        (template_id,),
+                    ).fetchone()
+                    species_id = str(row["species_id"]) if row and row["species_id"] else None
+                parsed = dict(identity_data)
+                parsed["instance_config"] = config
+                display_name = str(identity_data.get("name") or character_id)
+                source_path = f"{path}#{character_id}"
+                db.execute(
+                    """INSERT OR IGNORE INTO characters
+                       (character_id, display_name, species_id, template_id,
+                        identity_id, soul_id, source_path, profile_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        character_id, display_name, species_id, template_id,
+                        identity_path if identity_path in parsed_identities else None,
+                        soul_path if soul_path in documents else None,
+                        source_path,
+                        json.dumps(parsed, ensure_ascii=False, sort_keys=True, default=str),
+                    ),
+                )
+                position = _parse_position(config.get("position", ""))
+                db.execute(
+                    """INSERT OR IGNORE INTO character_state
+                       (character_id, zone_id, x, y, z, state_json, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        character_id, zone_id,
+                        position[0] if position else None,
+                        position[1] if position else None,
+                        position[2] if position else None,
+                        json.dumps({"authored_place": zone_id}), now,
+                    ),
+                )
+
+        self._import_geometry_records(db, documents, place_docs)
+
+    def _import_geometry_records(
+        self,
+        db: sqlite3.Connection,
+        documents: dict[str, str],
+        place_docs: dict[str, str],
+    ) -> None:
+        """Import legacy map outlines as planar surfaces, never as 3D volumes."""
+        place_zones = {
+            path: ("places" if Path(path).parent == Path("scenario/places")
+                   else f"places/{Path(path).parent.relative_to('scenario/places').as_posix()}")
+            for path in place_docs
+        }
+        # Register every geometry-defined zone before resolving map links so a
+        # destination does not depend on the order files happen to be read.
+        for source_path, content in documents.items():
+            if (
+                not source_path.startswith("scenario/places/")
+                or Path(source_path).name != "GEOMETRY.md"
+            ):
+                continue
+            place_path = f"{Path(source_path).parent.as_posix()}/PLACE.md"
+            owner_zone_id = place_zones.get(place_path)
+            if not owner_zone_id:
+                continue
+            for row in _markdown_table(content, "Zones"):
+                name = str(row.get("name", "")).strip()
+                if not name:
+                    continue
+                child_id = f"{owner_zone_id}#{_slug(name)}"
+                db.execute(
+                    """INSERT OR IGNORE INTO zones
+                       (zone_id, parent_zone_id, zone_kind, name, source_path)
+                       VALUES (?, ?, 'subzone', ?, ?)""",
+                    (child_id, owner_zone_id, name.replace("_", " ").title(), source_path),
+                )
+        known_zone_ids = {
+            str(row[0]) for row in db.execute("SELECT zone_id FROM zones")
+        }
+        for source_path, content in documents.items():
+            if (
+                not source_path.startswith("scenario/places/")
+                or Path(source_path).name != "GEOMETRY.md"
+            ):
+                continue
+            place_dir = Path(source_path).parent
+            place_path = f"{place_dir.as_posix()}/PLACE.md"
+            if place_path not in place_zones:
+                continue
+            owner_zone_id = place_zones[place_path]
+            scene = _geometry_scene_metadata(content)
+            frame_id = f"{owner_zone_id}@local"
+            origin = _parse_position(scene.get("origin", "")) or (
+                0.0, 0.0, _float_or_none(scene.get("z_level")) or 0.0,
+            )
+            db.execute(
+                """INSERT OR IGNORE INTO spatial_frames
+                   (frame_id, owner_zone_id, origin_x, origin_y, origin_z,
+                    width, height, units, transform_json, source_path)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    frame_id, owner_zone_id, origin[0], origin[1], origin[2],
+                    _float_or_none(scene.get("width")), _float_or_none(scene.get("height")),
+                    str(scene.get("units") or "feet"),
+                    json.dumps({"authored_scene": scene}, sort_keys=True), source_path,
+                ),
+            )
+
+            # GEOMETRY.md's render_z is a drawing layer, not elevation. These
+            # old XY polygons are therefore stored on a neutral scene plane.
+            zones_by_name: dict[str, str] = {}
+            for index, row in enumerate(_markdown_table(content, "Zones")):
+                name = str(row.get("name", "")).strip()
+                coords = _parse_vertices(str(row.get("vertices", "")), origin[2])
+                if not name or len(coords) < 3:
+                    continue
+                logical_zone = f"{owner_zone_id}#{_slug(name)}"
+                zones_by_name[_slug(name)] = logical_zone
+                db.execute(
+                    """INSERT OR IGNORE INTO zones
+                       (zone_id, parent_zone_id, zone_kind, name, description,
+                        source_path, metadata_json)
+                       VALUES (?, ?, 'subzone', ?, '', ?, ?)""",
+                    (logical_zone, owner_zone_id, name.replace("_", " ").title(), source_path,
+                     json.dumps({
+                         "render_z": row.get("render_z"),
+                         "auto_wall": row.get("auto_wall"),
+                     })),
+                )
+                geometry_id = f"{frame_id}:outline:{_slug(name)}"
+                _insert_geometry_path(db, frame_id, geometry_id, "surface", coords, closed=True)
+                db.execute(
+                    """INSERT OR IGNORE INTO zone_outlines(zone_id, geometry_id, source_path)
+                       VALUES (?, ?, ?)""",
+                    (logical_zone, geometry_id, source_path),
+                )
+
+            for index, row in enumerate(_markdown_table(content, "Landmarks")):
+                name = str(row.get("name", "")).strip()
+                point = _parse_vertices(
+                    f"({row.get('x', '')},{row.get('y', '')},{row.get('z', origin[2])})",
+                    origin[2],
+                )
+                if not name or not point:
+                    continue
+                feature_id = f"{frame_id}:landmark:{_slug(name)}"
+                db.execute(
+                    """INSERT OR IGNORE INTO spatial_features
+                       (feature_id, feature_kind, name, source_path)
+                       VALUES (?, 'landmark', ?, ?)""",
+                    (feature_id, name.replace("_", " ").title(), source_path),
+                )
+                geometry_id = f"{feature_id}:point"
+                _insert_geometry_path(db, frame_id, geometry_id, "point", point[:1], closed=False)
+                db.execute(
+                    """INSERT OR IGNORE INTO feature_geometries(feature_id, geometry_id)
+                       VALUES (?, ?)""",
+                    (feature_id, geometry_id),
+                )
+
+            for index, row in enumerate(_markdown_table(content, "Impassable")):
+                description = str(row.get("description", "")).strip()
+                points = _parse_vertices(str(row.get("vertices", "")), origin[2])
+                if not description or len(points) < 3:
+                    continue
+                feature_id = f"{frame_id}:impassable:{index}:{_slug(description)}"
+                db.execute(
+                    """INSERT OR IGNORE INTO spatial_features
+                       (feature_id, feature_kind, name, description, source_path)
+                       VALUES (?, 'impassable_area', ?, ?, ?)""",
+                    (feature_id, description, description, source_path),
+                )
+                geometry_id = f"{feature_id}:surface"
+                _insert_geometry_path(db, frame_id, geometry_id, "surface", points, closed=True)
+                db.execute(
+                    """INSERT OR IGNORE INTO feature_geometries(feature_id, geometry_id)
+                       VALUES (?, ?)""",
+                    (feature_id, geometry_id),
+                )
+
+            for row in _markdown_table(content, "Connections"):
+                name = str(row.get("name", "")).strip()
+                destination = str(row.get("destination", "")).strip().rstrip("/")
+                if destination == "":
+                    destination = "places"
+                if destination not in known_zone_ids:
+                    continue
+                if not name:
+                    continue
+                connection_id = f"{frame_id}:connection:{_slug(name)}"
+                x, y, z = (_float_or_none(row.get(axis)) for axis in ("x", "y", "z"))
+                anchor_id = None
+                if x is not None and y is not None:
+                    anchor_id = f"{connection_id}:anchor"
+                    anchor_point = (x, y, origin[2] if z is None else z)
+                    _insert_geometry_path(
+                        db, frame_id, anchor_id, "point", [anchor_point], closed=False,
+                    )
+                db.execute(
+                    """INSERT OR IGNORE INTO zone_connections
+                       (connection_id, from_zone_id, to_zone_id, connection_kind,
+                        name, anchor_geometry_id, source_path)
+                       VALUES (?, ?, ?, 'path', ?, ?, ?)""",
+                    (connection_id, owner_zone_id, destination, name, anchor_id, source_path),
+                )
+
+            named_zones = dict(zones_by_name)
+            for zone_name in _place_zone_sections(place_docs[place_path]):
+                named_zones.setdefault(_slug(zone_name), f"{owner_zone_id}#{_slug(zone_name)}")
+            for row in _markdown_table(content, "Visibility"):
+                from_zone = named_zones.get(_slug(str(row.get("from_zone", ""))))
+                to_zone = named_zones.get(_slug(str(row.get("to_zone", ""))))
+                max_range = _float_or_none(row.get("max_range_ft"))
+                if from_zone and to_zone and max_range is not None:
+                    db.execute(
+                        """INSERT OR IGNORE INTO zone_visibility
+                           (from_zone_id, to_zone_id, max_range, source_path)
+                           VALUES (?, ?, ?, ?)""",
+                        (from_zone, to_zone, max_range, source_path),
+                    )
 
     @staticmethod
     def _create_schema(db: sqlite3.Connection) -> None:
@@ -152,6 +633,270 @@ class WorldDatabase:
             );
             CREATE INDEX IF NOT EXISTS world_events_entity_idx
                 ON world_events(entity_type, entity_id, event_id);
+
+            CREATE TABLE IF NOT EXISTS creature_types (
+                creature_type_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE
+            );
+
+            CREATE TABLE IF NOT EXISTS species (
+                species_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                creature_type_id TEXT REFERENCES creature_types(creature_type_id),
+                source_path TEXT REFERENCES authored_documents(path)
+            );
+
+            CREATE TABLE IF NOT EXISTS species_abilities (
+                species_id TEXT NOT NULL REFERENCES species(species_id) ON DELETE CASCADE,
+                ability_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                parameters_json TEXT NOT NULL DEFAULT '{}',
+                source_path TEXT REFERENCES authored_documents(path),
+                PRIMARY KEY (species_id, ability_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS identity_profiles (
+                identity_id TEXT PRIMARY KEY,
+                source_path TEXT NOT NULL UNIQUE REFERENCES authored_documents(path),
+                parsed_json TEXT NOT NULL DEFAULT '{}',
+                source_text TEXT NOT NULL,
+                imported_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS soul_profiles (
+                soul_id TEXT PRIMARY KEY,
+                source_path TEXT NOT NULL UNIQUE REFERENCES authored_documents(path),
+                instructions TEXT NOT NULL,
+                imported_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS character_templates (
+                template_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                species_id TEXT REFERENCES species(species_id),
+                creature_type_id TEXT REFERENCES creature_types(creature_type_id),
+                source_path TEXT NOT NULL UNIQUE REFERENCES authored_documents(path),
+                profile_json TEXT NOT NULL DEFAULT '{}',
+                identity_id TEXT REFERENCES identity_profiles(identity_id),
+                soul_id TEXT REFERENCES soul_profiles(soul_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS characters (
+                character_id TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL,
+                species_id TEXT REFERENCES species(species_id),
+                template_id TEXT REFERENCES character_templates(template_id),
+                identity_id TEXT REFERENCES identity_profiles(identity_id),
+                soul_id TEXT REFERENCES soul_profiles(soul_id),
+                source_path TEXT NOT NULL UNIQUE,
+                profile_json TEXT NOT NULL DEFAULT '{}'
+            );
+
+            CREATE TABLE IF NOT EXISTS character_classes (
+                class_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                class_kind TEXT NOT NULL DEFAULT 'adventuring',
+                definition_json TEXT NOT NULL DEFAULT '{}'
+            );
+
+            CREATE TABLE IF NOT EXISTS character_class_memberships (
+                character_id TEXT NOT NULL REFERENCES characters(character_id) ON DELETE CASCADE,
+                class_id TEXT NOT NULL REFERENCES character_classes(class_id),
+                level INTEGER,
+                specialization TEXT NOT NULL DEFAULT '',
+                rank TEXT NOT NULL DEFAULT '',
+                is_concealed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (character_id, class_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS zones (
+                zone_id TEXT PRIMARY KEY,
+                parent_zone_id TEXT REFERENCES zones(zone_id),
+                zone_kind TEXT NOT NULL DEFAULT 'place',
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                source_path TEXT REFERENCES authored_documents(path),
+                metadata_json TEXT NOT NULL DEFAULT '{}'
+            );
+            CREATE INDEX IF NOT EXISTS zones_parent_idx ON zones(parent_zone_id);
+
+            CREATE TABLE IF NOT EXISTS zone_facts (
+                fact_id TEXT PRIMARY KEY,
+                zone_id TEXT NOT NULL REFERENCES zones(zone_id) ON DELETE CASCADE,
+                fact_text TEXT NOT NULL,
+                visibility TEXT NOT NULL DEFAULT 'shared',
+                source_path TEXT REFERENCES authored_documents(path),
+                source_order INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE INDEX IF NOT EXISTS zone_facts_zone_idx
+                ON zone_facts(zone_id, source_order);
+
+            CREATE TABLE IF NOT EXISTS spatial_frames (
+                frame_id TEXT PRIMARY KEY,
+                owner_zone_id TEXT NOT NULL REFERENCES zones(zone_id) ON DELETE CASCADE,
+                origin_x REAL NOT NULL DEFAULT 0,
+                origin_y REAL NOT NULL DEFAULT 0,
+                origin_z REAL NOT NULL DEFAULT 0,
+                width REAL,
+                height REAL,
+                units TEXT NOT NULL DEFAULT 'feet',
+                transform_json TEXT NOT NULL DEFAULT '{}',
+                source_path TEXT REFERENCES authored_documents(path)
+            );
+
+            CREATE TABLE IF NOT EXISTS spatial_geometries (
+                geometry_id TEXT PRIMARY KEY,
+                frame_id TEXT NOT NULL REFERENCES spatial_frames(frame_id) ON DELETE CASCADE,
+                geometry_kind TEXT NOT NULL CHECK (
+                    geometry_kind IN ('polyhedron', 'surface', 'polyline', 'point')
+                ),
+                is_closed INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS zone_volumes (
+                zone_id TEXT NOT NULL REFERENCES zones(zone_id) ON DELETE CASCADE,
+                geometry_id TEXT NOT NULL UNIQUE REFERENCES spatial_geometries(geometry_id),
+                PRIMARY KEY (zone_id, geometry_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS zone_outlines (
+                zone_id TEXT NOT NULL REFERENCES zones(zone_id) ON DELETE CASCADE,
+                geometry_id TEXT NOT NULL UNIQUE REFERENCES spatial_geometries(geometry_id),
+                source_path TEXT NOT NULL REFERENCES authored_documents(path),
+                PRIMARY KEY (zone_id, geometry_id)
+            );
+
+            CREATE TRIGGER IF NOT EXISTS zone_volumes_require_closed_polyhedron
+            BEFORE INSERT ON zone_volumes
+            WHEN NOT EXISTS (
+                SELECT 1 FROM spatial_geometries
+                WHERE geometry_id = NEW.geometry_id
+                  AND geometry_kind = 'polyhedron' AND is_closed = 1
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'zone volumes require a closed polyhedron');
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS zone_outlines_require_surface
+            BEFORE INSERT ON zone_outlines
+            WHEN NOT EXISTS (
+                SELECT 1 FROM spatial_geometries
+                WHERE geometry_id = NEW.geometry_id AND geometry_kind = 'surface'
+            )
+            BEGIN
+                SELECT RAISE(ABORT, 'zone outlines require a surface geometry');
+            END;
+
+            CREATE TABLE IF NOT EXISTS geometry_vertices (
+                geometry_id TEXT NOT NULL REFERENCES spatial_geometries(geometry_id) ON DELETE CASCADE,
+                vertex_id INTEGER NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                z REAL NOT NULL,
+                PRIMARY KEY (geometry_id, vertex_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS geometry_faces (
+                geometry_id TEXT NOT NULL REFERENCES spatial_geometries(geometry_id) ON DELETE CASCADE,
+                face_id INTEGER NOT NULL,
+                PRIMARY KEY (geometry_id, face_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS geometry_face_vertices (
+                geometry_id TEXT NOT NULL,
+                face_id INTEGER NOT NULL,
+                ordinal INTEGER NOT NULL,
+                vertex_id INTEGER NOT NULL,
+                PRIMARY KEY (geometry_id, face_id, ordinal),
+                FOREIGN KEY (geometry_id, face_id)
+                    REFERENCES geometry_faces(geometry_id, face_id) ON DELETE CASCADE,
+                FOREIGN KEY (geometry_id, vertex_id)
+                    REFERENCES geometry_vertices(geometry_id, vertex_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS geometry_face_rules (
+                geometry_id TEXT NOT NULL,
+                face_id INTEGER NOT NULL,
+                blocks_movement INTEGER NOT NULL DEFAULT 0,
+                blocks_sight INTEGER NOT NULL DEFAULT 0,
+                portal_id TEXT,
+                effect_json TEXT NOT NULL DEFAULT '{}',
+                PRIMARY KEY (geometry_id, face_id),
+                FOREIGN KEY (geometry_id, face_id)
+                    REFERENCES geometry_faces(geometry_id, face_id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS geometry_paths (
+                geometry_id TEXT NOT NULL REFERENCES spatial_geometries(geometry_id) ON DELETE CASCADE,
+                path_id INTEGER NOT NULL,
+                is_closed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (geometry_id, path_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS geometry_path_vertices (
+                geometry_id TEXT NOT NULL,
+                path_id INTEGER NOT NULL,
+                ordinal INTEGER NOT NULL,
+                vertex_id INTEGER NOT NULL,
+                PRIMARY KEY (geometry_id, path_id, ordinal),
+                FOREIGN KEY (geometry_id, path_id)
+                    REFERENCES geometry_paths(geometry_id, path_id) ON DELETE CASCADE,
+                FOREIGN KEY (geometry_id, vertex_id)
+                    REFERENCES geometry_vertices(geometry_id, vertex_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS zone_connections (
+                connection_id TEXT PRIMARY KEY,
+                from_zone_id TEXT NOT NULL REFERENCES zones(zone_id),
+                to_zone_id TEXT NOT NULL REFERENCES zones(zone_id),
+                connection_kind TEXT NOT NULL DEFAULT 'path',
+                name TEXT NOT NULL DEFAULT '',
+                bidirectional INTEGER NOT NULL DEFAULT 1,
+                anchor_geometry_id TEXT REFERENCES spatial_geometries(geometry_id),
+                conditions_json TEXT NOT NULL DEFAULT '{}',
+                source_path TEXT REFERENCES authored_documents(path)
+            );
+            CREATE INDEX IF NOT EXISTS zone_connections_from_idx
+                ON zone_connections(from_zone_id);
+            CREATE INDEX IF NOT EXISTS zone_connections_to_idx
+                ON zone_connections(to_zone_id);
+
+            CREATE TABLE IF NOT EXISTS zone_visibility (
+                from_zone_id TEXT NOT NULL REFERENCES zones(zone_id) ON DELETE CASCADE,
+                to_zone_id TEXT NOT NULL REFERENCES zones(zone_id) ON DELETE CASCADE,
+                max_range REAL NOT NULL,
+                source_path TEXT REFERENCES authored_documents(path),
+                PRIMARY KEY (from_zone_id, to_zone_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS spatial_features (
+                feature_id TEXT PRIMARY KEY,
+                feature_kind TEXT NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                properties_json TEXT NOT NULL DEFAULT '{}',
+                source_path TEXT REFERENCES authored_documents(path)
+            );
+
+            CREATE TABLE IF NOT EXISTS feature_geometries (
+                feature_id TEXT NOT NULL REFERENCES spatial_features(feature_id) ON DELETE CASCADE,
+                geometry_id TEXT NOT NULL UNIQUE REFERENCES spatial_geometries(geometry_id),
+                segment_order INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (feature_id, geometry_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS character_state (
+                character_id TEXT PRIMARY KEY REFERENCES characters(character_id) ON DELETE CASCADE,
+                zone_id TEXT REFERENCES zones(zone_id),
+                x REAL,
+                y REAL,
+                z REAL,
+                state_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS character_state_zone_idx
+                ON character_state(zone_id);
             """
         )
         db.execute(
@@ -170,10 +915,10 @@ class WorldDatabase:
                     f"World DB at {self.path} is missing its schema; move it aside "
                     "or select another DRIFTMOOR_WORLD_DB."
                 ) from exc
-            if row is None or int(row["value"]) != SCHEMA_VERSION:
+            if row is None or int(row["value"]) not in {1, SCHEMA_VERSION}:
                 found = row["value"] if row else "none"
                 raise RuntimeError(
-                    f"World DB schema {found} is incompatible with expected "
+                    f"World DB schema {found} cannot be migrated to expected "
                     f"schema {SCHEMA_VERSION}: {self.path}"
                 )
 
@@ -327,6 +1072,289 @@ def _repo_relative(path: str | Path) -> str | None:
     except (OSError, ValueError):
         return None
     return relative.as_posix()
+
+
+def _slug(value: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", (value or "").strip().lower()).strip("_")
+    return slug or "unspecified"
+
+
+def _species_name(value: object) -> str:
+    """Normalize an authored species/race field to its species label."""
+    name = str(value or "").strip().split(",", 1)[0].strip()
+    if _creature_type_name(name):
+        return ""
+    return name
+
+
+def _creature_type_name(value: object) -> str:
+    label = str(value or "").strip()
+    match = re.match(
+        r"^(?:(?:tiny|small|medium|large|huge|gargantuan)\s+)?"
+        r"(aberration|beast|celestial|construct|dragon|elemental|fey|fiend|"
+        r"giant|humanoid|monstrosity|ooze|plant|undead)\b",
+        label,
+        re.IGNORECASE,
+    )
+    return match.group(1).title() if match else ""
+
+
+def _default_creature_type(species_name: str) -> str:
+    if _slug(species_name) in {
+        "human", "elf", "wood_elf", "half_elf", "dwarf", "halfling",
+        "gnome", "dragonborn", "tiefling", "orc", "drow", "goblin",
+    }:
+        return "Humanoid"
+    return ""
+
+
+def _ensure_creature_type(db: sqlite3.Connection, name: str) -> str:
+    type_id = _slug(name)
+    if type_id:
+        db.execute(
+            "INSERT OR IGNORE INTO creature_types(creature_type_id, name) VALUES (?, ?)",
+            (type_id, name.strip().title()),
+        )
+    return type_id
+
+
+def _ensure_species(
+    db: sqlite3.Connection,
+    name: str,
+    creature_type: str = "",
+    source_path: str | None = None,
+) -> str:
+    clean_name = str(name or "").strip()
+    species_id = _slug(clean_name)
+    if not clean_name:
+        return ""
+    creature_type_id = _ensure_creature_type(db, creature_type) if creature_type else None
+    db.execute(
+        """INSERT INTO species(species_id, name, creature_type_id, source_path)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(species_id) DO UPDATE SET
+             creature_type_id=COALESCE(species.creature_type_id, excluded.creature_type_id),
+             source_path=COALESCE(species.source_path, excluded.source_path)""",
+        (species_id, clean_name, creature_type_id, source_path),
+    )
+    return species_id
+
+
+def _document_title(text: str, *, fallback: str) -> str:
+    match = re.search(r"^#\s+PLACE\.md\s*[—–-]\s*(.+)$", text, re.MULTILINE)
+    return match.group(1).strip() if match else fallback.replace("_", " ").title()
+
+
+def _markdown_section(text: str, heading: str) -> str:
+    match = re.search(
+        rf"^##\s+{re.escape(heading)}[^\n]*\n(.*?)(?=^##\s|\Z)",
+        text,
+        re.MULTILINE | re.DOTALL | re.IGNORECASE,
+    )
+    return match.group(1).strip() if match else ""
+
+
+def _markdown_bullets(text: str) -> list[str]:
+    return [
+        match.group(1).strip()
+        for line in text.splitlines()
+        if (match := re.match(r"^\s*[-*]\s+(.+?)\s*$", line))
+    ]
+
+
+def _place_zone_sections(text: str) -> dict[str, str]:
+    """Return named logical zones and their authored prose descriptions."""
+    section = _markdown_section(text, "Zones")
+    headings = list(re.finditer(r"^###\s+(.+?)\s*$", section, re.MULTILINE))
+    result: dict[str, str] = {}
+    for index, match in enumerate(headings):
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(section)
+        result[match.group(1).strip()] = section[match.end():end].strip()
+    return result
+
+
+def _geometry_scene_metadata(text: str) -> dict[str, str]:
+    section = _markdown_section(text, "Scene")
+    values: dict[str, str] = {}
+    for line in section.splitlines():
+        match = re.match(r"\s*[-*]\s+\*\*(.+?):\*\*\s*(.*?)\s*$", line)
+        if match:
+            values[_slug(match.group(1))] = match.group(2).strip()
+    return values
+
+
+def _markdown_table(text: str, heading: str) -> list[dict[str, str]]:
+    section = _markdown_section(text, heading)
+    lines = [line.strip() for line in section.splitlines() if line.strip().startswith("|")]
+    if len(lines) < 2:
+        return []
+    headers = [cell.strip().lower() for cell in lines[0].strip("|").split("|")]
+    rows: list[dict[str, str]] = []
+    for line in lines[1:]:
+        cells = [cell.strip() for cell in line.strip("|").split("|")]
+        if cells and all(re.fullmatch(r":?-{3,}:?", cell.replace(" ", "")) for cell in cells):
+            continue
+        if len(cells) != len(headers):
+            continue
+        rows.append(dict(zip(headers, cells)))
+    return rows
+
+
+def _float_or_none(value: object) -> float | None:
+    try:
+        return float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_vertices(value: str, default_z: float = 0.0) -> list[tuple[float, float, float]]:
+    """Read a variable-length list of (x,y) or (x,y,z) tuples."""
+    points: list[tuple[float, float, float]] = []
+    for match in re.finditer(r"\(([^()]*)\)", str(value)):
+        parts = [part.strip() for part in match.group(1).split(",")]
+        if len(parts) not in {2, 3}:
+            continue
+        try:
+            x, y = float(parts[0]), float(parts[1])
+            z = float(parts[2]) if len(parts) == 3 else default_z
+        except ValueError:
+            continue
+        points.append((x, y, z))
+    return points
+
+
+def _insert_geometry_path(
+    db: sqlite3.Connection,
+    frame_id: str,
+    geometry_id: str,
+    geometry_kind: str,
+    points: list[tuple[float, float, float]],
+    *,
+    closed: bool,
+) -> None:
+    db.execute(
+        """INSERT OR IGNORE INTO spatial_geometries
+           (geometry_id, frame_id, geometry_kind, is_closed) VALUES (?, ?, ?, ?)""",
+        (geometry_id, frame_id, geometry_kind, int(closed)),
+    )
+    db.execute(
+        "INSERT OR IGNORE INTO geometry_paths(geometry_id, path_id, is_closed) VALUES (?, 0, ?)",
+        (geometry_id, int(closed)),
+    )
+    for vertex_id, (x, y, z) in enumerate(points):
+        db.execute(
+            """INSERT OR IGNORE INTO geometry_vertices
+               (geometry_id, vertex_id, x, y, z) VALUES (?, ?, ?, ?, ?)""",
+            (geometry_id, vertex_id, x, y, z),
+        )
+        db.execute(
+            """INSERT OR IGNORE INTO geometry_path_vertices
+               (geometry_id, path_id, ordinal, vertex_id) VALUES (?, 0, ?, ?)""",
+            (geometry_id, vertex_id, vertex_id),
+        )
+
+
+def _resident_character_sections(text: str) -> dict[str, dict[str, str]]:
+    section = _markdown_section(text, "Resident NPCs and Creatures")
+    if not section:
+        return {}
+    headings = list(re.finditer(r"^###\s+(\S+)\s*$", section, re.MULTILINE))
+    result: dict[str, dict[str, str]] = {}
+    for index, match in enumerate(headings):
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(section)
+        body = section[match.end():end]
+        values: dict[str, str] = {}
+        for line in body.splitlines():
+            field = re.match(r"\s*[-*]\s+\*\*(.+?):\*\*\s*(.*?)\s*$", line)
+            if field:
+                values[_slug(field.group(1)).replace("_", "_")] = field.group(2).strip()
+        result[match.group(1)] = values
+    return result
+
+
+def _parse_position(value: str) -> tuple[float, float, float] | None:
+    parts = [part.strip() for part in str(value or "").split(",")]
+    if len(parts) not in {2, 3}:
+        return None
+    try:
+        coords = [float(part) for part in parts]
+    except ValueError:
+        return None
+    if len(coords) == 2:
+        coords.append(0.0)
+    return coords[0], coords[1], coords[2]
+
+
+def _import_character_classes(
+    db: sqlite3.Connection,
+    character_id: str,
+    source_path: str,
+    identity_text: str,
+) -> None:
+    match = re.search(
+        r"^\s*[-*]\s+\*\*Class:\*\*\s*(.+)$",
+        identity_text,
+        re.MULTILINE | re.IGNORECASE,
+    )
+    if match:
+        raw = match.group(1).strip()
+        level_match = re.search(r"\bLevel\s+(\d+)\b", raw, re.IGNORECASE)
+        level = int(level_match.group(1)) if level_match else None
+        class_text = raw[:level_match.start()].strip(" ,") if level_match else raw
+        entries = re.split(r"\s*(?:,|/|\band\b)\s*", class_text, flags=re.IGNORECASE)
+        for entry in entries:
+            entry = entry.strip()
+            if not entry:
+                continue
+            specialization = ""
+            specialized = re.match(r"^(.+?)\s*\((.+)\)$", entry)
+            if specialized:
+                entry, specialization = specialized.group(1).strip(), specialized.group(2).strip()
+            _add_character_class(
+                db, character_id, entry, class_kind="adventuring",
+                level=level, specialization=specialization,
+            )
+
+    # NPC occupational roles are class memberships too. Keep the first
+    # authored role phrase before a location/context suffix after a comma.
+    # The full wording remains available in profile_json for later refinement.
+    if "/npcs/" in source_path:
+        role_match = re.search(
+            r"^\s*[-*]\s+\*\*Role:\*\*\s*(.+)$",
+            identity_text, re.MULTILINE | re.IGNORECASE,
+        )
+        if role_match:
+            primary_role = role_match.group(1).split(",", 1)[0].split(";", 1)[0]
+            for role in re.split(r"\s+and\s+", primary_role, flags=re.IGNORECASE):
+                role = role.strip()
+                if role:
+                    _add_character_class(
+                        db, character_id, role, class_kind="occupation",
+                    )
+
+
+def _add_character_class(
+    db: sqlite3.Connection,
+    character_id: str,
+    name: str,
+    *,
+    class_kind: str,
+    level: int | None = None,
+    specialization: str = "",
+) -> None:
+    class_id = _slug(name)
+    db.execute(
+        """INSERT OR IGNORE INTO character_classes
+           (class_id, name, class_kind, definition_json)
+           VALUES (?, ?, ?, '{}')""",
+        (class_id, name, class_kind),
+    )
+    db.execute(
+        """INSERT OR IGNORE INTO character_class_memberships
+           (character_id, class_id, level, specialization)
+           VALUES (?, ?, ?, ?)""",
+        (character_id, class_id, level, specialization),
+    )
 
 
 def _utc_now() -> str:
