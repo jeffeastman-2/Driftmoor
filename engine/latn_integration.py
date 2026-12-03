@@ -277,6 +277,27 @@ def resolve_item_interaction(
     ``scene_geometry`` (its zones/landmarks feed the lexicon). When
     items/characters are missing it is exactly the shallow resolver.
     """
+    if items:
+        # Possession verbs must resolve the named Thing even when it has no
+        # authored Interaction (runtime-dropped kit items generally do not).
+        # Do this before LATN's generic examine fallback can mask "take".
+        from engine.verb_resolver import _match_item, detect_transfer_verb
+        transfer_verb = detect_transfer_verb(intent_text or "")
+        if transfer_verb is not None:
+            item = _match_item(
+                interaction_target or intent_text or "",
+                items,
+                character_zone,
+            )
+            if item is not None:
+                from models.item import Interaction
+                return item, Interaction(
+                    verb=transfer_verb,
+                    aliases=[],
+                    condition="",
+                    response="",
+                )
+
     if items and characters:
         from engine import latn_resolver
         lexicon, adapter = build_context(

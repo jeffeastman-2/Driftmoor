@@ -87,7 +87,7 @@ _PANZOOM_JS = (
     r"function WD(e){var dx=Number(e.deltaX)||0,dy=Number(e.deltaY)||0;"
     r"return Math.abs(dy)>=Math.abs(dx)?dy:dx;}"
     r"s.addEventListener('wheel',function(e){e.preventDefault();if(window.__mapArtEditing)return;I();if(e.shiftKey){"
-    r"if(!(ii.length||id.length))return;var wd=WD(e);if(!wd)return;"
+    r"if(!(ii.length||id.length||ti.length))return;var wd=WD(e);if(!wd)return;"
     r"SIS(wd<0?1:-1);"
     r"return;}var p=P(e);var wd=WD(e);if(!wd)return;var f=ZF(wd);"
     r"var nw=Math.max(b[2]/20,v.w*f);f=nw/v.w;"
@@ -106,7 +106,7 @@ _PANZOOM_JS = (
     r"window.addEventListener('mouseup',function(){d=false;s.style.cursor=window.__mapArtEditing?'default':'grab';});"
     r"s.style.cursor='grab';"
     r"window.addEventListener('keydown',function(e){if(window.__mapArtEditing)return;"
-    r"if(!(ii.length||id.length))return;var t=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';"
+    r"if(!(ii.length||id.length||ti.length))return;var t=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';"
     r"if(t==='input'||t==='textarea')return;"
     r"if(e.key==='+'||e.key==='='||e.key===']'){I();SIS(1);e.preventDefault();}"
     r"else if(e.key==='-'||e.key==='_'||e.key==='['){I();SIS(-1);e.preventDefault();}"
@@ -1022,7 +1022,6 @@ def render_interactive_map_html(
     label_base = max(0.85, max(view_w, view_h) / 100.0)
     zone_label_size = round(label_base * 1.10, 2)
     landmark_label_size = round(label_base * 0.85, 2)
-    item_label_size = round(label_base * 0.78, 2)
 
     def _fmt_poly(points: list[tuple[float, float]]) -> str:
         return " ".join(f"{x:.2f},{-y:.2f}" for x, y in points)
@@ -1070,7 +1069,6 @@ def render_interactive_map_html(
         "svg{width:min(1200px,98vw);height:auto;border:1px solid #6f6a58;background:#d8cfb5;}"
         f".zone-label{{font-size:var(--zfs,{zone_label_size}px);font-weight:700;fill:#26251f;opacity:.82;paint-order:stroke;stroke:#e9e0c8;stroke-width:{line_scale * 1.6:.2f};}}"
         f".lm-label{{font-size:var(--lfs,{landmark_label_size}px);fill:#24231f;paint-order:stroke;stroke:#e9e0c8;stroke-width:{line_scale * 1.2:.2f};}}"
-        f".item-label{{font-size:var(--ifs,{item_label_size}px);fill:#5a4a10;font-style:italic;}}"
         "</style></head><body><div class='wrap'>"
     )
     safe_title = html.escape(title or geometry_path.parent.name.replace("_", " ").title())
@@ -1245,9 +1243,6 @@ def render_interactive_map_html(
             "fill='#f0bf2f' stroke='#5a4a10' stroke-width='0.45' transform='rotate(45 "
             f"{x:.2f} {_flip_y(y):.2f})'>"
             f"<title>{html.escape(label)}</title></rect>"
-        )
-        parts.append(
-            f"<text x='{x + 1.4:.2f}' y='{_flip_y(y) - 1.2:.2f}' class='item-label'>{html.escape(label)}</text>"
         )
 
     parts.append("</svg></div>")
@@ -1851,13 +1846,14 @@ def render_turn_slider_html(
         fill = "transparent" if painted else "#b9b9b9"
         radius = 1.8 if painted else 1.1 * sc
         deep_class = "deep-landmark" if name in g["landmark_destinations"] else ""
+        label_markup = "" if (name in _visual_targets or not painted) else (
+            f"<text class='deep-landmark-label' x='{x + 2.0*sc:.2f}' "
+            f"y='{fy(y) - 1.5*sc:.2f}'>{html.escape(label)}</text>")
         p.append(f"<g class='{deep_class}' data-reveal='{_elem_reveal(x, y)}' "
                  f"data-landmark='{html.escape(name)}' data-x='{x:.3f}' data-y='{y:.3f}'>"
                  f"<circle class='landmark-hit' cx='{x:.2f}' cy='{fy(y):.2f}' "
                  f"r='{radius:.2f}' fill='{fill}'>"
-                 f"<title>{html.escape(tip)}</title></circle>"
-                 f"<text class='deep-landmark-label' x='{x + 2.0*sc:.2f}' "
-                 f"y='{fy(y) - 1.5*sc:.2f}'>{html.escape(label)}</text></g>")
+                 f"<title>{html.escape(tip)}</title></circle>{label_markup}</g>")
     for _iid, (x, y, label) in g["items"].items():
         detail = (item_details or {}).get(_iid)
         if not _item_is_loose(detail):
@@ -1891,9 +1887,10 @@ def render_turn_slider_html(
         zone = _containing_zone(x, y, g["zones"])
         painted_static = bool(
             not _item_is_pickable(detail) and zone and _zone_floors.get(zone))
-        label_markup = "" if (painted_static or authored_visual) else (
+        no_icon_label = painted_static and not authored_visual
+        label_markup = (
             f"<text x='{x+1.8*sc:.2f}' y='{fy(y):.2f}' "
-            f"class='ilabel'>{html.escape(label)}</text>")
+            f"class='ilabel'>{html.escape(label)}</text>" if no_icon_label else "")
         p.append(f"<g data-reveal='{_elem_reveal(x, y)}' data-item='{html.escape(_iid)}' "
                  f"data-x='{x:.3f}' data-y='{y:.3f}'>{marker}"
                  f"{label_markup}</g>")

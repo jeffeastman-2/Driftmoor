@@ -886,6 +886,20 @@ class TestInferCoordinateDestination:
         dest = _infer_coordinate_destination("I move to [1267, 292]", self._geom())
         assert dest == (1267.0, 292.0, "FORGE")
 
+    def test_human_transport_coordinate_is_authoritative_over_model_target(self):
+        from engine.session import _intent_from_transport_text
+        intent = _intent_from_transport_text(
+            character_id="gilthaness", turn=1, text="I move to [555,340]",
+        )
+        assert intent.movement_target == (555.0, 340.0, 0.0)
+
+    def test_coordinate_in_nonmovement_transport_text_is_not_a_move(self):
+        from engine.session import _intent_from_transport_text
+        intent = _intent_from_transport_text(
+            character_id="gilthaness", turn=1, text="I inspect the map at [555,340]",
+        )
+        assert intent.movement_target is None
+
     def test_requires_movement_cue(self):
         from engine.session import _infer_coordinate_destination
         assert _infer_coordinate_destination("[1267,292]", self._geom()) is None
@@ -1034,6 +1048,27 @@ class TestMultiWaypointRouteExecution:
         final_pos = result.turns[0].character_results[0].adjudication.new_position
         assert final_pos is not None
         assert final_pos[:2] == (20.0, 10.0)
+
+    def test_literal_coordinate_overrides_wrong_model_movement_target(
+        self, _route_session,
+    ):
+        async def _llm(_sys: str, _usr: str) -> str:
+            return (
+                "**INTENT** — I move to [25,18].\n"
+                "**MOVEMENT** — [90,90]\n"
+                "**TARGET** — none"
+            )
+
+        roles = {"scout": RoleSet(player_left=PlayerLeft(call_llm=_llm))}
+        result = asyncio.run(run_session(
+            {"scout": _route_session}, roles, num_turns=1,
+            scene_geometry=self._field_geometry(),
+            initial_positions={"scout": (0.0, 0.0, "FIELD")},
+        ))
+        cr = result.turns[0].character_results[0]
+
+        assert cr.intent.movement_target == (25.0, 18.0, "FIELD")
+        assert cr.adjudication.new_position == (25.0, 18.0, "FIELD")
 
     def test_route_stops_at_first_blocked_leg_not_a_later_waypoint(
         self, _route_session,

@@ -1452,10 +1452,8 @@ def configure_from_md(
                 narrative_model = cfg.get("model", dm_model)
                 break
 
-    # Scene-authored placement is the source of truth: carry the resolved
-    # positions on the geometry object so turn-0 seeding (engine.session) and any
-    # other consumer of ``scene_geometry.starting_positions`` reads the scene.
-    # GEOMETRY is a pure stage and no longer seeds these.
+    # Scene-authored placement seeds new entities; world state then restores
+    # persistent positions and mutable character/item state.
     if scene_geometry is not None and scene_geometry.place_path:
         from engine.world_db import restore_place_state
         restore_place_state(

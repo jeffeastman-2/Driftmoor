@@ -207,6 +207,36 @@ def test_infer_movement_target_grounds_feature():
     assert dest == (12.0, 34.0, 0.0)
 
 
+def test_runtime_dropped_weapon_resolves_as_pickup_without_authored_interaction():
+    from models.space_time import Position
+    from models.thing import Thing, derive_affordances
+    from models.weapon import Weapon
+
+    items, chars = _scene()
+    weapon = Weapon(
+        id="dagger", name="Dagger", damage_dice="1d4",
+        damage_type="piercing", properties=["finesse", "light", "thrown"],
+    )
+    dropped = Thing(
+        id="dagger", label="Dagger", pickable=True, weapon=weapon,
+        holder=None, position=Position(437.0, 345.0), zone="TOWN_COMMON",
+    )
+    derive_affordances(dropped)
+    items["dagger"] = dropped
+
+    result = latn_integration.resolve_item_interaction(
+        intent_text="I pick up the dagger",
+        interaction_target="Dagger",
+        items=items,
+        characters=chars,
+        character_zone="TOWN_COMMON",
+    )
+
+    assert result is not None
+    assert result[0] is dropped
+    assert result[1].verb == "take"
+
+
 def test_infer_movement_distance_reads_word_number():
     items, chars = _scene()
     dist = latn_integration.infer_movement_distance(

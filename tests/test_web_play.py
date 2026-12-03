@@ -87,6 +87,29 @@ def test_page_renders_player_action_before_outcome():
     assert "action+(body?" in web_play._PAGE
 
 
+def test_web_session_keeps_empty_runtime_item_registry_shared(tmp_path, monkeypatch):
+    """Runtime drops in item-less scenes stay visible to the live map."""
+    cfg = NS(
+        characters={}, roles={}, game_state_summary="", geometry_summary="",
+        scene_geometry=None, items={}, puzzles=None, game_time=None,
+        character_pronouns={},
+    )
+    app = {
+        "runtime": {"config": cfg, "scene": "driftmoor"},
+        "checkpoint_dir": tmp_path,
+        "turns": 40,
+    }
+    captured = {}
+
+    async def fake_run_session(*args, **kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(web_play, "run_session", fake_run_session)
+    asyncio.run(web_play._session_task(app))
+
+    assert captured["items"] is cfg.items
+
+
 def test_map_visual_save_is_scoped_and_updates_bound_landmark(tmp_path, monkeypatch):
     from models.space_time import Position
 

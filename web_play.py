@@ -758,7 +758,7 @@ def _render_map(app: web.Application, live_positions: dict | None = None) -> Non
             # Refresh faster than scene_runner's batch maps so per-initiative
             # moves are visible while watching live play.
             live_refresh_secs=4, start_characters=rt["start_characters"],
-            item_details=cfg.items or None, live_positions=live_positions,
+            item_details=cfg.items, live_positions=live_positions,
             start_positions=start_positions, scene_geometry=sg,
             editable_start_characters=editable_npcs,
             visited_places=rt.get("visited_places", set()))
@@ -808,7 +808,9 @@ async def _session_task(app: web.Application) -> None:
         game_state_summary=cfg.game_state_summary,
         geometry_summary=cfg.geometry_summary,
         scene_geometry=cfg.scene_geometry,
-        items=cfg.items or None, puzzles=cfg.puzzles,
+        # Keep the exact scene dictionary shared with the live map renderer;
+        # an empty dict is still the registry for runtime-created drops.
+        items=cfg.items, puzzles=cfg.puzzles,
         checkpoint_dir=cd, game_time=cfg.game_time,
         character_pronouns=cfg.character_pronouns or None,
         on_turn=lambda _tr: _render_map(app),
@@ -1117,24 +1119,29 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def main():
     args = _build_arg_parser().parse_args()
 
+    checkpoint_dir = (
+        _latest_web_checkpoint_dir(args.scene) if args.resume else None
+    )
+    if checkpoint_dir is None:
+        # A new sim starts from authored world data. Only --resume reuses the
+        # existing campaign DB and checkpoint state.
+        from engine.world_db import reset_world_database
+        reset_world_database()
     base_cfg = configure_from_md(Path("scenes") / f"{args.scene}.md")
     cfg = base_cfg
-    checkpoint_dir = None
     checkpoint_data: dict = {}
-    if args.resume:
-        checkpoint_dir = _latest_web_checkpoint_dir(args.scene)
-        if checkpoint_dir is not None:
-            checkpoint_data = _latest_checkpoint_data(checkpoint_dir)
-            place_path = _resume_place_path(args.scene, checkpoint_data)
-            if place_path and place_path != f"places/{args.scene}":
-                cfg = configure_from_place_path(
-                    place_path, game_time=base_cfg.game_time)
-                # Place-local configs contain residents, while the original
-                # scene config owns the transport-backed player.
-                if args.player in base_cfg.characters:
-                    cfg.characters[args.player] = base_cfg.characters[args.player]
-                    if args.player in base_cfg.roles:
-                        cfg.roles[args.player] = base_cfg.roles[args.player]
+    if checkpoint_dir is not None:
+        checkpoint_data = _latest_checkpoint_data(checkpoint_dir)
+        place_path = _resume_place_path(args.scene, checkpoint_data)
+        if place_path and place_path != f"places/{args.scene}":
+            cfg = configure_from_place_path(
+                place_path, game_time=base_cfg.game_time)
+            # Place-local configs contain residents, while the original
+            # scene config owns the transport-backed player.
+            if args.player in base_cfg.characters:
+                cfg.characters[args.player] = base_cfg.characters[args.player]
+                if args.player in base_cfg.roles:
+                    cfg.roles[args.player] = base_cfg.roles[args.player]
     if args.player not in cfg.characters:
         raise SystemExit(
             f"No character '{args.player}' in {args.scene}. "
@@ -1178,7 +1185,10 @@ def main():
     }
     app["player"] = args.player
     app["checkpoint_dir"] = checkpoint_dir
-    app["turns"] = args.turns or cfg.default_turns or 40
+    # Interactive browser sessions should stay open by default. Authored
+    # default_turns values are useful for finite scene runs, but made the
+    # browser appear hung when it silently stopped accepting input at that cap.
+    app["turns"] = args.turns if args.turns is not None else 40
     app["resume_state"] = resume_state
     # Party = characters active from turn 1; only these seed the turn-0 map, so
     # dormant creatures (e.g. a lurking spider) stay fogged until discovered.

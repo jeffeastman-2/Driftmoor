@@ -50,6 +50,28 @@ def test_find_possessed_thing_by_name():
     assert manipulation.find_possessed_thing(cs, "I move north") is None
 
 
+def test_compound_move_and_drop_targets_the_pack_not_armor():
+    cs = _cs(wielded=[])
+    pack = Thing(id="gils_pack", label="A backpack", pickable=True)
+    pack.affordances.update({HOLDABLE, WEARABLE})
+    cs.pack = [pack]
+    loadout.materialize_things(cs)
+
+    target = manipulation.find_possessed_thing(
+        cs, "I move to [11,5] and drop my pack",
+    )
+
+    assert target is pack
+    items = {}
+    result = manipulation.apply_manipulation(
+        cs, "drop", target, items=items, actor_pos=(11.0, 5.0, "SHOP"),
+        actor_zone="SHOP", character_id="gil", game_time=None, turn_num=1,
+    )
+    assert result.applied
+    assert items["gils_pack"] is pack and pack.holder is None
+    assert cs.armor is not None
+
+
 def test_find_possessed_thing_by_category_tag():
     # "draw my sword" grounds to the rapier via its `sword` tag; nouns attend to
     # category tags. An axe request must NOT match a sword.
@@ -180,6 +202,26 @@ def test_remove_structured_armor_moves_it_to_pack_and_drops_ac():
     assert cs.armor is None
     assert any(getattr(t, "id", "") == "studded_leather" for t in cs.pack)
     assert cs.character.ac == 12
+
+
+def test_drop_structured_armor_clears_worn_slot_and_leaves_one_ground_item():
+    cs = _cs(wielded=[])
+    cs.character.dexterity = 14
+    cs.character.natural_ac = 10
+    cs.character.ac = loadout.armor_class(cs.character, cs.armor, cs.pack)
+    armor = manipulation.find_possessed_thing(cs, "drop my studded leather")
+    items = {}
+
+    res = manipulation.apply_manipulation(
+        cs, "drop", armor, items=items, actor_pos=(11.0, 5.0, "SHOP"),
+        actor_zone="SHOP", character_id="gil", game_time=None, turn_num=1,
+    )
+
+    assert res.applied
+    assert cs.armor is None
+    assert cs.character.ac == 12
+    assert items["studded_leather"].holder is None
+    assert items["studded_leather"].carry.location == "in_world"
 
 
 def test_wear_removed_structured_armor_restores_it_and_ac():

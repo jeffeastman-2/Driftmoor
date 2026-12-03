@@ -194,9 +194,13 @@ async def run_all(
     scene_filter: str | None = None,
     self_dm: bool = False,
 ) -> None:
-    # The world DB is seeded once from authored files. Runtime scene discovery
-    # and document reads use the DB on this and every later restart.
-    ensure_world_database()
+    # A fresh batch starts from authored world data; only an explicit resume
+    # reuses mutable state from the existing world DB.
+    if resume:
+        ensure_world_database()
+    else:
+        from engine.world_db import reset_world_database
+        reset_world_database()
     # Discover scene configs from the DB rather than scanning authored files.
     available = {
         Path(doc).stem for doc in authored_document_paths("scenes")

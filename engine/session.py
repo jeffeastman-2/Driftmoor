@@ -4955,6 +4955,23 @@ def _persist_world_state(
                 "current_hp": getattr(char, "current_hp", getattr(char, "hp", None)),
                 "wielded": list(getattr(cs, "wielded", []) or []),
                 "held_items": list(getattr(cs, "held_items", []) or []),
+                # Kit weapons are separate from character.inventory. Persist
+                # their current membership so a dropped weapon does not get
+                # re-created from the authored IDENTITY loadout on resume.
+                "weapons": [
+                    str(weapon.id)
+                    for weapon in (getattr(cs, "weapons", None) or [])
+                ],
+                # Gear-container contents and structured armor are separate
+                # from Character.inventory. Persist their membership/equip
+                # state so a dropped pack or removed armor stays changed on a
+                # later place load or process resume.
+                "pack_ids": [
+                    str(thing.id)
+                    for thing in (getattr(cs, "pack", None) or [])
+                    if getattr(thing, "id", None)
+                ],
+                "armor_id": getattr(getattr(cs, "armor", None), "id", None),
                 "game_clock": game_clock,
             },
         })
@@ -5918,11 +5935,24 @@ def _intent_from_transport_text(
     cleaned = " ".join((text or "").strip().split())
     if not cleaned:
         cleaned = "Hold position and observe surroundings."
+    # A literal map coordinate typed by the human is already grounded input.
+    # Put it on the transport intent directly so a model-suggested MOVEMENT
+    # field cannot pull the character toward some unrelated landmark.
+    movement_target = None
+    if re.search(r"\b(?:move|walk|run|head|travel|go)\b", cleaned, re.IGNORECASE):
+        coordinate = re.search(
+            r"\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\]",
+            cleaned,
+        )
+        if coordinate is not None:
+            movement_target = (
+                float(coordinate.group(1)), float(coordinate.group(2)), 0.0,
+            )
     return ActionIntent(
         character_id=character_id,
         turn=turn,
         intent=cleaned,
-        movement_target=None,
+        movement_target=movement_target,
         interaction_target=None,
     )
 
@@ -6495,6 +6525,11 @@ async def iter_session(
     """
     turn_cycle = TurnCycle(character_roles=character_roles)
     scene_history = initial_history
+    # Even a scene with no authored CONTENTS needs a mutable item registry:
+    # runtime drops (including kit weapons) must be added here so checkpoint
+    # persistence, perception, and the live map can all see them.
+    if items is None:
+        items = {}
 
     # Install the session RNG so every gameplay roll (dice, attacks, boundary
     # checks) draws from ONE seeded stream -- a given seed reproduces the game,
@@ -6920,9 +6955,8 @@ async def iter_session(
                     _dm_cat = _driftmoor_shop_catalog()
                     _dm_keeper = _current_shopkeeper(characters, active_characters, _dm_cat)
                     _dm_entries = _dm_cat.entries_for(_dm_keeper) if _dm_keeper else []
-                    # items is None for an item-less scene (web_play passes
-                    # `cfg.items or None`); build_context needs a dict like every
-                    # other caller's `items or {}`.
+                    # Item-less scenes can still acquire runtime drops; context
+                    # construction accepts an empty registry as well.
                     _dm_characters = _characters_with_acquaintances(characters, cs)
                     _dm_lex, _dm_adp = _dm_build_ctx(
                         items or {}, _dm_characters, _dm_zone, scene_geometry,
@@ -7521,11 +7555,22 @@ async def iter_session(
                 scene_geometry,
             )
 
-            from engine.posture import resolve_posture, posture_landmark_target
+            from engine.posture import (
+                explicit_posture_landmark,
+                posture_landmark_target,
+                resolve_posture,
+            )
             _posture_requested = resolve_posture(intent.intent or "")
             _posture_target = posture_landmark_target(
                 intent.intent or "", _posture_requested, scene_geometry,
                 current_positions.get(character_id),
+            )
+            _named_posture_landmark = explicit_posture_landmark(
+                intent.intent or "", _posture_requested, scene_geometry,
+            )
+            _posture_denied = (
+                _named_posture_landmark is not None
+                and _posture_target is None
             )
             if _posture_target is not None and adjudication.approved:
                 player_target = _posture_target
@@ -7662,6 +7707,21 @@ async def iter_session(
                         f"target ({_dest[0]:.1f},{_dest[1]:.1f}) from intent "
                         f"text '{intent.intent}'."
                     )
+
+            if _posture_denied and adjudication.approved:
+                # The named landmark is not a supported seating target. Keep
+                # any model-generated movement/narration from pretending the
+                # actor climbed onto it; the posture remains unchanged too.
+                player_target = None
+                player_waypoints = None
+                intent.movement_target = None
+                adjudication.movement_target = None
+                attack_log.append(
+                    f"[POSTURE] DENIED by the engine: {character_id} cannot sit "
+                    f"on {_named_posture_landmark.replace('_', ' ')}; it has "
+                    "no authored seating target. Do not narrate movement or "
+                    "sitting there."
+                )
 
             # The model sometimes describes an interaction in the free-text
             # intent (e.g. "I press the top glyph") but leaves the structured
@@ -7967,7 +8027,11 @@ async def iter_session(
                     tx, ty = float(player_target[0]), float(player_target[1])
                     _execute_movement_leg(origin, tx, ty, speed_ft)
 
-            if _posture_requested is not None and adjudication.approved:
+            if (
+                _posture_requested is not None
+                and adjudication.approved
+                and not _posture_denied
+            ):
                 from engine.posture import settle_posture
                 _posture_applied = settle_posture(
                     cs, _posture_requested,
@@ -8855,6 +8919,19 @@ async def iter_session(
                     cfg.roles = character_roles
                     cfg.items = items
                     cfg.game_time = game_time
+
+                    # The place loader can only restore its authored resident
+                    # cast. Add the carried actor first, then restore the
+                    # complete destination cast from world state so the player
+                    # is treated like every other character in this scene.
+                    if scene_geometry is not None:
+                        from engine.world_db import restore_place_state
+                        restore_place_state(
+                            target_place_path,
+                            characters=characters,
+                            starting_positions=scene_geometry.starting_positions,
+                            scene_geometry=scene_geometry,
+                        )
 
                     # Rebuild active set for the destination scene.
                     dormant = initial_dormant_set(characters)

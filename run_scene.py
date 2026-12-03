@@ -21,12 +21,6 @@ def main():
     from env_boot import load_project_dotenv
     load_project_dotenv()  # pick up a project-root .env (BOT_TOKEN, CHAT_ID, ...)
     scenes_dir = Path(__file__).parent / "scenes"
-    from engine.world_db import authored_document_paths
-    available = sorted(
-        Path(doc).stem for doc in authored_document_paths("scenes")
-        if Path(doc).parent.as_posix() == "scenes" and Path(doc).suffix == ".md"
-    )
-
     argv = list(sys.argv[1:])
     resume = "--resume" in argv
     if resume:
@@ -59,18 +53,34 @@ def main():
         os.environ["LLM_FORCE_OLLAMA_MODEL"] = argv[i + 1]
         del argv[i:i + 2]
 
-    from engine.runtime_paths import print_startup_banner
-    print_startup_banner()
-
     if not argv:
+        available_files = sorted(path.stem for path in scenes_dir.glob("*.md"))
         print("Usage: python run_scene.py <scene_name> [turns] [--resume] [--ollama-host URL] [--all-ollama MODEL]")
-        print(f"Available scenes: {', '.join(available)}")
+        print(f"Available scenes: {', '.join(available_files)}")
         sys.exit(1)
 
     scene_name = argv[0]
+    config_path = scenes_dir / f"{scene_name}.md"
+    if not resume and not config_path.is_file():
+        available_files = sorted(path.stem for path in scenes_dir.glob("*.md"))
+        print(f"Unknown scene: {scene_name}")
+        print(f"Available scenes: {', '.join(available_files)}")
+        sys.exit(1)
+
+    if not resume:
+        from engine.world_db import reset_world_database
+        reset_world_database()
+    from engine.world_db import authored_document_paths
+    available = sorted(
+        Path(doc).stem for doc in authored_document_paths("scenes")
+        if Path(doc).parent.as_posix() == "scenes" and Path(doc).suffix == ".md"
+    )
+
+    from engine.runtime_paths import print_startup_banner
+    print_startup_banner()
+
     num_turns = int(argv[1]) if len(argv) > 1 else None
 
-    config_path = scenes_dir / f"{scene_name}.md"
     if scene_name not in available:
         print(f"Unknown scene: {scene_name}")
         print(f"Available scenes: {', '.join(available)}")

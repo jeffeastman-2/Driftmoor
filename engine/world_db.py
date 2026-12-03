@@ -1379,6 +1379,23 @@ def ensure_world_database() -> WorldDatabase:
     return _active_database
 
 
+def reset_world_database() -> WorldDatabase:
+    """Rebuild the selected campaign DB from authored documents.
+
+    Use this for a fresh simulation. Resumed sessions should call
+    :func:`ensure_world_database` and keep their persisted mutable world state.
+    """
+    global _active_database
+    path = _world_db_path()
+    _active_database = None
+    # SQLite sidecars belong to the same database image. A fresh run replaces
+    # all authored snapshots, structured records, and mutable world state.
+    for suffix in ("-wal", "-shm"):
+        Path(f"{path}{suffix}").unlink(missing_ok=True)
+    path.unlink(missing_ok=True)
+    return ensure_world_database()
+
+
 def _authored_document_count(database: WorldDatabase) -> int:
     with database.connect() as db:
         row = db.execute(
@@ -1430,7 +1447,11 @@ def restore_place_state(
     from models.space_time import Position
 
     database = ensure_world_database()
-    for row in database.state_rows(place_id):
+    rows = database.state_rows(place_id)
+    # Restore item definitions and weapon payloads before character loadouts,
+    # since a dropped kit weapon is reconstructed as an in-world Thing.
+    rows.sort(key=lambda row: 0 if row["entity_type"] == "item" else 1)
+    for row in rows:
         state = row["state"]
         if row["entity_type"] == "item":
             item = (items or {}).get(row["entity_id"])
@@ -1457,17 +1478,65 @@ def restore_place_state(
                 )
         elif row["entity_type"] == "character":
             cs = (characters or {}).get(row["entity_id"])
-            if cs is None:
-                continue
-            char = cs.character
-            if state.get("inventory") is not None:
-                char.inventory = list(state["inventory"])
-            if state.get("current_hp") is not None:
-                char.current_hp = int(state["current_hp"])
-            if state.get("wielded") is not None:
-                cs.wielded = list(state["wielded"])
-            if state.get("held_items") is not None:
-                cs.held_items = list(state["held_items"])
+            # Position is world/place state and can belong to a transient
+            # player actor who is not listed in this place's resident cast.
+            # Restore that position even when the actor's CharacterSession
+            # will be grafted into the scene later by the session runner.
+            if cs is not None:
+                char = cs.character
+                if state.get("inventory") is not None:
+                    char.inventory = list(state["inventory"])
+                if state.get("current_hp") is not None:
+                    char.current_hp = int(state["current_hp"])
+                if state.get("wielded") is not None:
+                    cs.wielded = list(state["wielded"])
+                if state.get("held_items") is not None:
+                    cs.held_items = list(state["held_items"])
+                if state.get("weapons") is not None:
+                    weapon_by_id = {
+                        str(weapon.id): weapon
+                        for weapon in (getattr(cs, "weapons", None) or [])
+                    }
+                    weapon_by_id.update({
+                        str(getattr(item, "id", item_id)): item.weapon
+                        for item_id, item in (items or {}).items()
+                        if getattr(item, "weapon", None) is not None
+                    })
+                    cs.weapons = [
+                        weapon_by_id[weapon_id]
+                        for weapon_id in state["weapons"]
+                        if weapon_id in weapon_by_id
+                    ]
+                if "pack_ids" in state:
+                    pack_by_id = {
+                        str(getattr(thing, "id", "")): thing
+                        for thing in (getattr(cs, "pack", None) or [])
+                        if getattr(thing, "id", None)
+                    }
+                    pack_by_id.update({
+                        str(getattr(item, "id", item_id)): item
+                        for item_id, item in (items or {}).items()
+                        if getattr(item, "id", None)
+                    })
+                    cs.pack = [
+                        pack_by_id[thing_id]
+                        for thing_id in state["pack_ids"]
+                        if thing_id in pack_by_id
+                    ]
+                if "armor_id" in state:
+                    armor_id = state["armor_id"]
+                    if armor_id is None:
+                        cs.armor = None
+                    elif str(getattr(getattr(cs, "armor", None), "id", "")) != str(armor_id):
+                        cs.armor = next(
+                            (
+                                getattr(item, "armor", None)
+                                for item in (items or {}).values()
+                                if str(getattr(item, "id", "")) == str(armor_id)
+                                and getattr(item, "armor", None) is not None
+                            ),
+                            getattr(cs, "armor", None),
+                        )
             if state.get("x") is not None and state.get("y") is not None:
                 position = Position(float(state["x"]), float(state["y"]))
                 if starting_positions is not None:

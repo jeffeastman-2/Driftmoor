@@ -31,6 +31,12 @@ from models.thing import DRINKABLE, EDIBLE, HOLDABLE, WEAPON, WEARABLE
 _KIT_VERB_DIMS = ("eat", "drink", "consume", "draw", "hold",
                   "sheathe", "wear", "remove")
 
+_NAME_MATCH_STOPWORDS = {
+    "a", "an", "and", "at", "by", "for", "from", "in", "into",
+    "is", "it", "my", "of", "on", "or", "the", "then", "to",
+    "with", "your", "his", "her", "their", "this", "that",
+}
+
 
 @dataclass
 class ManipulationResult:
@@ -66,7 +72,10 @@ def _name_tokens(thing) -> list[str]:
         elif "pouch" in low:
             toks += ["pouch"]
     toks += [t.lower() for t in (getattr(thing, "tags", None) or [])]  # Thing-level categories
-    return toks
+    # Labels such as "Green and brown studded leather" must not match a
+    # command just because it contains the connector "and" (e.g. "move ...
+    # and drop my pack").
+    return [token for token in toks if token not in _NAME_MATCH_STOPWORDS]
 
 
 def _is_accessible_possession(cs, thing) -> bool:
@@ -249,6 +258,24 @@ def apply_manipulation(cs, verb: str, thing, *, items, actor_pos, actor_zone: st
             f"{(actor_zone or 'this zone').upper()}: {handle} sets it down. Narrate the drop.")
         res.events.append((turn_num, f"{ts} | {handle} drops the {weapon.name}."))
         res.memory.append(f"Turn {turn_num}: you dropped your {weapon.name}.")
+        res.applied = True
+    elif verb == "drop" and getattr(thing, "armor", None) is not None:
+        # Structured armor is represented in cs.things by a derived Thing.
+        # Dropping that Thing must also clear the source-of-truth armor slot;
+        # otherwise it appears on the floor while still being worn.
+        armor = getattr(cs, "armor", None)
+        if armor is not None and getattr(armor, "id", None) == thing_id:
+            cs.armor = None
+            character = getattr(cs, "character", None)
+            if character is not None and getattr(character, "ac", None) is not None:
+                character.ac = loadout.armor_class(character, cs.armor, cs.pack)
+        _drop_pack_thing_to_ground(cs, thing, items, actor_pos, actor_zone, character_id)
+        res.log.append(
+            f"[ITEM-TRANSFER] {character_id} drops {name} on the ground in "
+            f"{(actor_zone or 'this zone').upper()}: {handle} sets it down. Narrate the drop."
+        )
+        res.events.append((turn_num, f"{ts} | {handle} drops the {name}."))
+        res.memory.append(f"Turn {turn_num}: you dropped your {name}.")
         res.applied = True
     elif verb == "hold" and weapon is None and thing_id:
         if loadout.hold_item(cs, thing_id):

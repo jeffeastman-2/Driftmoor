@@ -594,6 +594,7 @@ def test_shift_scroll_scales_item_icons_with_character_icons():
 
     assert "querySelectorAll('.item-icon')" in _PANZOOM_JS
     assert "bf*iconScale" in _PANZOOM_JS
+    assert "ii.length||id.length||ti.length" in _PANZOOM_JS
 
 
 def test_layout_rotation_buttons_match_their_visible_direction(tmp_path):
@@ -716,6 +717,30 @@ def test_building_zone_tooltip_title_cases_type(tmp_path):
     assert _zone_tooltip(
         "COOPER", "places/driftmoor/coopers_shed", tmp_path
     ) == "Cooper: The Cooper's Shed"
+
+
+def test_map_markers_use_tooltips_without_duplicate_text_labels(tmp_path):
+    from engine.map_renderer import render_turn_slider_html
+
+    source = Path("scenario/places/driftmoor/rusty_razor/GEOMETRY.md")
+    geometry = tmp_path / "GEOMETRY.md"
+    authored = source.read_text(encoding="utf-8")
+    authored = authored.replace(
+        "| striped_pole | 8 | -1.5 |",
+        "| striped_pole | 8 | -1.5 |\n| unillustrated_fixture | 3 | 6 |",
+    )
+    geometry.write_text(authored, encoding="utf-8")
+    out = tmp_path / "rusty_razor.html"
+    render_turn_slider_html(geometry, out, snapshot_dir=tmp_path)
+    rendered = out.read_text(encoding="utf-8")
+
+    assert "<title>Barber Chair 3.25" in rendered
+    assert "<title>Central Rug" in rendered
+    assert ">Barber Chair 3.25</text>" not in rendered
+    assert ">Central Rug</text>" not in rendered
+    assert ">Front Door</text>" not in rendered
+    assert ">Unillustrated Fixture</text>" in rendered
+    assert "show_label" not in source.read_text(encoding="utf-8")
 
 
 def test_map_double_click_emits_integer_coordinates():

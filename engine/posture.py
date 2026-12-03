@@ -52,6 +52,26 @@ def posture_landmark_target(
     return (float(pos.x), float(pos.y), zone)
 
 
+def explicit_posture_landmark(intent_text: str, posture: str | None, scene_geometry):
+    """Return a named landmark explicitly targeted by a posture phrase.
+
+    This lets the turn engine distinguish "sit down here" from "sit on the
+    stove": if the latter does not resolve to a supported seating landmark,
+    it must not silently become a posture change at the actor's current spot.
+    """
+    if posture != "seated" or scene_geometry is None:
+        return None
+    text = re.sub(r"[^a-z0-9]+", " ", (intent_text or "").lower()).strip()
+    for name in (getattr(scene_geometry, "landmarks", {}) or {}):
+        phrase = re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
+        if not phrase:
+            continue
+        pattern = rf"\b(?:on|onto|at|in|into)\s+(?:the\s+)?{re.escape(phrase)}\b"
+        if re.search(pattern, text):
+            return name
+    return None
+
+
 def apply_posture(cs, posture: str) -> None:
     """Commit posture and synchronize the mechanical prone condition."""
     cs.posture = posture
