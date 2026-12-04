@@ -11,10 +11,10 @@ By default, the database is `runtime/worlds/<world-id>/world.sqlite3`, where
 `<world-id>` comes from `DRIFTMOOR_WORLD_ID` (default: `default`).
 `DRIFTMOOR_WORLD_DB` can select an explicit path instead.
 
-On first use, the runtime copies Markdown files under `scenario/` and `scenes/`
-into `authored_documents` and records bootstrap metadata. Later starts reuse the
-database without importing those files again. The current schema version is 2.
-Structured content is imported once from the stored Markdown snapshot.
+A fresh run rebuilds the database. It copies Markdown files under `scenario/`
+and `scenes/` into `authored_documents`, imports structured content from that
+snapshot, and records bootstrap metadata. A resumed run reuses the existing
+database and its mutable state. The current schema version is 2.
 Turn checkpoints and session transcripts remain outside this database.
 
 ## Tables

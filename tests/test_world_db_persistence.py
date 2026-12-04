@@ -230,4 +230,3 @@ def test_dropped_character_pack_stays_out_of_loadout_after_database_reopen(
     assert all(thing.id != "gils_pack" for thing in resumed_cs.pack)
     assert resumed.items["gils_pack"].holder is None
     assert resumed_cs.armor is not None
-

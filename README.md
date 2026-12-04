@@ -269,10 +269,10 @@ input box. **Telegram** (`engine/telegram_transport.py`) is also supported.
 
 Each turn checkpoints to `runtime/state/<session>/` (JSON + a regenerated
 `<scene>_map.html`). Runs can be **resumed** (`--resume`) and **spectated** live.
-The first startup of a world imports authored Markdown from `scenario/` and
-`scenes/` into `runtime/worlds/<world-id>/world.sqlite3`. Later starts open that
-same database without reimporting Markdown; current item and character state is
-stored there so it survives leaving and re-entering a place. Set
+Each fresh run rebuilds `runtime/worlds/<world-id>/world.sqlite3` from authored
+Markdown in `scenario/` and `scenes/`. Resumed runs open the existing database.
+Current item and character state is stored there so it survives leaving and
+re-entering a place. Set
 `DRIFTMOOR_WORLD_ID` to select a campaign database, or `DRIFTMOOR_WORLD_DB` to
 provide an explicit database path. Turn JSON checkpoints remain separate and
 unchanged in this phase. `runtime/` is gitignored. Session transcripts are the

@@ -1,6 +1,6 @@
 """Persistent world database bootstrapped from Driftmoor's authored Markdown.
 
-The authored files seed a world once.  At runtime, authored documents are
+The authored files seed each fresh run. At runtime, authored documents are
 read from SQLite and mutable world state is written to SQLite.  Turn
 checkpoints remain a separate concern and continue to use their existing JSON
 format.

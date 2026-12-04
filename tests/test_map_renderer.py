@@ -719,19 +719,24 @@ def test_building_zone_tooltip_title_cases_type(tmp_path):
     ) == "Cooper: The Cooper's Shed"
 
 
-def test_map_markers_use_tooltips_without_duplicate_text_labels(tmp_path):
-    from engine.map_renderer import render_turn_slider_html
+def test_map_markers_use_tooltips_without_duplicate_text_labels(tmp_path, monkeypatch):
+    from engine import map_renderer
 
     source = Path("scenario/places/driftmoor/rusty_razor/GEOMETRY.md")
-    geometry = tmp_path / "GEOMETRY.md"
-    authored = source.read_text(encoding="utf-8")
-    authored = authored.replace(
+    read_authored_text = map_renderer.read_authored_text
+    geometry = read_authored_text(source).replace(
         "| striped_pole | 8 | -1.5 |",
         "| striped_pole | 8 | -1.5 |\n| unillustrated_fixture | 3 | 6 |",
     )
-    geometry.write_text(authored, encoding="utf-8")
+
+    def read_with_fixture(path, **kwargs):
+        if path == source:
+            return geometry
+        return read_authored_text(path, **kwargs)
+
+    monkeypatch.setattr(map_renderer, "read_authored_text", read_with_fixture)
     out = tmp_path / "rusty_razor.html"
-    render_turn_slider_html(geometry, out, snapshot_dir=tmp_path)
+    map_renderer.render_turn_slider_html(source, out, snapshot_dir=tmp_path)
     rendered = out.read_text(encoding="utf-8")
 
     assert "<title>Barber Chair 3.25" in rendered
