@@ -21,7 +21,6 @@ platform with views over the town and harbor. Oil lamps at top.
 |-----------------|-----|-----|
 | front_door      | 8 | 0 |
 | weapon_rack     | 1.944 | 9.218 |
-| cot             | 13.264 | 12.386 |
 | ladder          | 7.868 | 13.792 |
 | center          | 8.198 | 6.68 |
 
@@ -53,3 +52,9 @@ platform with views over the town and harbor. Oil lamps at top.
 | name       | x   | y   | destination      |
 |------------|-----|-----|------------------|
 | front_door | 8 | 0 | places/driftmoor |
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| cot | 13.264 | 12.386 |  | Cot | cot |

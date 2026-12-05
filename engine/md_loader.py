@@ -1187,6 +1187,7 @@ def configure_from_md(
         from models.contents_loader import (
             load_contents_with_geometry,
             load_zone_contents_with_geometry,
+            merge_item_geometry,
         )
         try:
             # Prefer per-zone source files when present; fall back to legacy
@@ -1199,6 +1200,8 @@ def configure_from_md(
                 items = load_contents_with_geometry(
                     contents_path, geo_path, scene_geometry=scene_geometry,
                 )
+            else:
+                items = merge_item_geometry({}, geo_path, scene_geometry)
         except Exception as e:  # pragma: no cover - logged for diagnostics
             import sys
             src = str(zones_dir if zones_dir.exists() else contents_path)

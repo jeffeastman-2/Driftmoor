@@ -21,9 +21,6 @@ into the hall. The stair arrives on the hall's north side.
 |-------------------|------|------|---|
 | stair_landing     | 18.75 | 27.5 | 0 |
 | upstairs_hall     | 20   | 27.5 | 4 |
-| room_1_bed        | 6.5  | 6.218 | 4 |
-| room_2_bed        | 20.255 | 6.341 | 4 |
-| room_3_bed        | 34   | 6.219 | 4 |
 | linen_chest       | 2.266    | 27.5 | 4 |
 | room_1_desk       | 6.575   | 12.708 | 4 |
 | room_2_desk       | 20.207   | 12.708 | 4 |
@@ -72,3 +69,11 @@ need hand-authoring.
 | name          | x  | y | destination                              |
 |---------------|----|---|------------------------------------------|
 | to_main_room  | 18.75 | 27.5 | places/driftmoor/broken_lantern   |
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| room_1_bed | 6.5 | 6.218 |  | Room 1 bed | bed |
+| room_2_bed | 20.255 | 6.341 |  | Room 2 bed | bed |
+| room_3_bed | 34 | 6.219 |  | Room 3 bed | bed |

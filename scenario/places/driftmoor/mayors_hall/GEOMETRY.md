@@ -22,7 +22,6 @@ Stone construction, iron-banded door.
 |-----------------|------|------|
 | main_entrance   | 17.5 | 0  |
 | main_entrance_door | 16.466 | 0 |
-| great_table     | 16.987 | 6.332  |
 | hearth          | 2.487  | 12.618  |
 | notice_board    | 1.935  | 3.168  |
 | office_door     | 20.314 | 19.5  |
@@ -32,7 +31,6 @@ Stone construction, iron-banded door.
 | filing_shelves  | 7.615  | 30.068 |
 | staircase       | 19.159 | 20.409 |
 | stairs_hall_door | 16 | 20.409 |
-| living_bed  | 31.302    | 27.186   | 4 |
 | living_chest | 33.452 | 21.972 | 4 |
 | living_basin | 17.462 | 30.669 | 4 |
 | living_rug | 23.339 | 26.647 | 4 |
@@ -82,3 +80,10 @@ Stone construction, iron-banded door.
 - **render:** hidden
 - **effect:** locked door; town records and correspondence; requires mayor's permission
 - **vertices:** (0,16) (16,16) (16,32.5) (0,32.5)
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| great_table | 16.987 | 6.332 |  | Great table | table |
+| living_bed | 31.302 | 27.186 |  | Living bed | bed |

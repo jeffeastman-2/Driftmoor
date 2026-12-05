@@ -126,6 +126,7 @@ TOOL = "tool"              # grants a `use` action / check bonus / produces a Th
 READABLE = "readable"      # has a `read` interaction
 CONTAINER = "container"    # can hold other Things
 LIGHT = "light"            # light source (stateful lit/unlit)
+SITTABLE = "sittable"      # can support a seated character
 PRESSABLE = "pressable"    # has a `press` interaction
 
 # Carry-state locations (where a Thing is relative to its holder).
@@ -214,6 +215,7 @@ class Thing:
     # ``<library_id>+<enhancement>`` from CONTENTS (e.g. "mace+1"); ``weapon`` is
     # the resolved base Weapon, attached by md_loader once the weapon library is
     # available (Optional[object] to avoid importing models.weapon here).
+    furniture_profile: str = ""
     weapon_spec: Optional[str] = None
     weapon: Optional[object] = None
 

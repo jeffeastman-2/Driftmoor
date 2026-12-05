@@ -25,13 +25,10 @@ organized chaos outside.
 | curiosity_shelf | 3  | 7  |
 | east_curiosity_shelf | 23 | 7 |
 | shop_counter    | 13  | 6.378 |
-| display_table_w | 6.615   | 2.527 |
-| display_table_e | 19.209  | 2.597 |
 | curtain_door    | 12.773  | 11  |
 | backroom_desk   | 8.499  | 22.609 |
 | loft_staircase  | 23.106 | 20.802 |
 | obelisk_cache   | 3.338  | 13.803 |
-| appraisal_bench | 12.539 | 15.93 |
 | locked_box      | 13.481 | 24.104 |
 | yard_junk       | 9.424  | -4.632 |
 | yard_wheels     | 6.223   | -4.511 |
@@ -81,3 +78,11 @@ organized chaos outside.
 - **effect:** curtained doorway; Kelem's private workspace with obelisk fragments; requires trust or deception to access
 - **render:** hidden
 - **vertices:** (0,11) (26,11) (26,26) (0,26)
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| display_table_w | 6.615 | 2.527 |  | Display table w | table |
+| display_table_e | 19.209 | 2.597 |  | Display table e | table |
+| appraisal_bench | 12.539 | 15.93 |  | Appraisal bench | bench |

@@ -192,9 +192,9 @@ class TestBuildContext:
             visited_zones={next(iter(cfg.characters), "aeliana"): {"SHOP"}},
         )
         poi = ctx.scene_context
-        assert "barber_chair_3.25" in poi
+        assert "barber_chair_3.25" in cfg.items
         for landmark in (
-            "barber_chair_3.25", "barber_chair_6.5", "mirror",
+            "mirror",
             "tonic_shelf", "striped_pole",
         ):
             line = next(line for line in poi.splitlines() if landmark in line)
@@ -1781,6 +1781,20 @@ class TestItemTransferHandModel:
         )
         # The narrator log carries the authored description for a detailed look.
         assert any("pitch-soaked torch" in line for line in log)
+
+    def test_take_and_wear_it_uses_the_thing_just_picked_up(self):
+        from models.thing import Thing, WEARABLE, WORN
+
+        cs, _ = self._setup()
+        cs.pack = []
+        cs.things = []
+        pack = Thing(id="backpack", label="Backpack", pickable=True,
+                     affordances={WEARABLE}, zone="ROOM")
+        self._transfer("take", cs, pack, "I pick up the backpack and wear it")
+        assert pack.holder == "gil"
+        assert pack.carry.location == WORN
+        assert pack.id in cs.character.inventory
+        assert cs.held_items == []
 
     def test_stow_moves_to_pack_keeping_item(self):
         from engine import loadout

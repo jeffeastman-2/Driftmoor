@@ -386,7 +386,7 @@ def _drop_weapon_to_ground(cs, weapon, items, actor_pos, actor_zone: str,
     """Take a kit weapon out of hand, remove it from the kit, and materialize a
     loose, pickable Thing where the character stands so it can be picked back up."""
     from engine import loadout
-    from models.thing import Thing, derive_affordances
+    from models.thing import IN_WORLD, Thing, derive_affordances
     from models.space_time import Position
     loadout.sheathe(cs, weapon)
     cs.weapons = [w for w in (getattr(cs, "weapons", None) or []) if w.id != weapon.id]
@@ -405,6 +405,8 @@ def _drop_weapon_to_ground(cs, weapon, items, actor_pos, actor_zone: str,
         it.zone = actor_zone
         it.weapon = weapon
         it.pickable = True
+    it.carry.location = IN_WORLD
+    it.carry.hands = 0
     derive_affordances(it)
     it.discovered_by.add(character_id)
 

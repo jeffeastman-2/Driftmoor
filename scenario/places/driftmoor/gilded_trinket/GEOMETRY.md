@@ -33,8 +33,6 @@ sits behind the counter near the back wall.
 | shelves_west    | 2  | 11  |
 | shelves_east    | 22 | 11  |
 | oil_lamp_main   | 10.012  | 13.156  |
-| curio_table_w   | 7   | 8   |
-| curio_table_e   | 17  | 8   |
 | weapon_rack     | 2.742   | 24.336  |
 | private_desk    | 10.73  | 26.168  |
 
@@ -88,3 +86,10 @@ sits behind the counter near the back wall.
 - **vertices:** (11,16) (22.5,16) (22.5,22.5) (11,22.5)
 
 ---
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| curio_table_w | 7 | 8 |  | Curio table w | table |
+| curio_table_e | 17 | 8 |  | Curio table e | table |

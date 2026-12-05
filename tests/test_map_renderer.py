@@ -361,7 +361,8 @@ def test_barbershop_floor_and_fixtures_are_independently_editable(tmp_path):
         "potbelly_stove", "washstand", "striped_pole", "central_rug",
     ):
         assert f"data-target='{target}'" in rendered
-        start = rendered.index(f"data-landmark='{target}'")
+        kind = "item" if target.startswith("barber_chair") else "landmark"
+        start = rendered.index(f"data-{kind}='{target}'")
         assert "fill='transparent'" in rendered[start:start + 350]
 
 

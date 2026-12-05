@@ -22,9 +22,6 @@ three to a side; the stair arrives at the southeast landing.
 |-------------------|------|------|---|
 | stair_landing     | 27.5 | 5    | 0 |
 | upstairs_hall     | 16   | 5    | 4 |
-| guest_room_1_bed  | 5    | 19   | 4 |
-| guest_room_2_bed  | 16   | 19   | 4 |
-| guest_room_3_bed  | 27.5 | 19   | 4 |
 | linen_cupboard    | 3    | 5    | 4 |
 | guest_room_1_chest | 2.5 | 13 | 4 |
 | guest_room_1_basin | 8.2 | 13 | 4 |
@@ -35,9 +32,6 @@ three to a side; the stair arrives at the southeast landing.
 | guest_room_1_door  | 5    | 10   | 4 |
 | guest_room_2_door  | 16   | 10   | 4 |
 | guest_room_3_door  | 27   | 10   | 4 |
-| guest_room_4_bed  | 5    | -9   | 4 |
-| guest_room_5_bed  | 16   | -9   | 4 |
-| guest_room_6_bed  | 27.5 | -9   | 4 |
 | guest_room_4_chest | 2.5 | -3 | 4 |
 | guest_room_4_basin | 8.2 | -3 | 4 |
 | guest_room_5_chest | 13.5 | -3 | 4 |
@@ -102,3 +96,14 @@ three to a side; the stair arrives at the southeast landing.
 - **render:** hidden
 - **effect:** private guest rooms; must rent a room or be invited
 - **vertices:** (0,-16) (32.5,-16) (32.5,0) (0,0)
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| guest_room_1_bed | 5 | 19 |  | Guest room 1 bed | bed |
+| guest_room_2_bed | 16 | 19 |  | Guest room 2 bed | bed |
+| guest_room_3_bed | 27.5 | 19 |  | Guest room 3 bed | bed |
+| guest_room_4_bed | 5 | -9 |  | Guest room 4 bed | bed |
+| guest_room_5_bed | 16 | -9 |  | Guest room 5 bed | bed |
+| guest_room_6_bed | 27.5 | -9 |  | Guest room 6 bed | bed |

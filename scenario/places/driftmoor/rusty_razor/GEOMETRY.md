@@ -21,8 +21,6 @@ Striped pole outside the door.
 |-----------------|-----|-----|
 | front_door      | 6.5 | 0 |
 | central_rug | 6.536 | 5.611 |
-| barber_chair_3.25 | 4.82 | 5.588 |
-| barber_chair_6.5 | 8.34 | 5.574 |
 | mirror | 6.5 | 11 |
 | tonic_shelf | 1.678 | 9.962 |
 | potbelly_stove | 10.826 | 10.293 |
@@ -51,3 +49,10 @@ Striped pole outside the door.
 | name       | x   | y   | destination      |
 |------------|-----|-----|------------------|
 | front_door | 6.5 | 0 | places/driftmoor |
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| barber_chair_3.25 | 4.82 | 5.588 |  | Barber Chair 3.25 | barber_chair |
+| barber_chair_6.5 | 8.34 | 5.574 |  | Barber Chair 6.5 | barber_chair |

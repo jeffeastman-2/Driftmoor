@@ -26,7 +26,6 @@ on exterior walls. Crooked chimney.
 | herb_shelves_e  | 19.5 | 4.5  |
 | mortar_pestle   | 9.5  | 8  |
 | back_room_door  | 11  | 11  |
-| experiment_table| 11  | 16 |
 | volatile_shelf  | 19.5 | 16 |
 | back_room_vines | 4    | 16 |
 | alchemy_stove   | 15.5 | 16 |
@@ -69,3 +68,9 @@ on exterior walls. Crooked chimney.
 - **render:** hidden
 - **effect:** back room off-limits to customers; contains volatile ingredients and personal experiments
 - **vertices:** (0,11) (22.5,11) (22.5,19.5) (0,19.5)
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| experiment_table | 11 | 16 |  | Experiment table | table |

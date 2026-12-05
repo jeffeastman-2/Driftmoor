@@ -19,7 +19,6 @@ ground floor. Its south door opens into the public room.
 | name             | x | y   | z |
 |------------------|---|-----|---|
 | main_room_door   | 8   | 0 | 4 |
-| round_table      | 8   | 5 | 4 |
 | ledger_corner    | 3   | 7 | 4 |
 | lamp             | 8.709   | 6.156 | 5 |
 
@@ -50,7 +49,8 @@ ground floor. Its south door opens into the public room.
 
 ## Items
 
-| id            | x | y   | label         |
-|---------------|---|-----|---------------|
-| ledger_book   | 7.48 | 4.178 | Ledger book   |
-| sealed_letter | 6.996 | 6.447 | Sealed letter |
+| id            | x | y   | label         | furniture |
+|---------------|---|-----|---------------| --- |
+| ledger_book   | 7.48 | 4.178 | Ledger book   |  |
+| sealed_letter | 6.996 | 6.447 | Sealed letter |  |
+| round_table | 8 | 5 | Round table | table |

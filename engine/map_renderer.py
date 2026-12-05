@@ -554,26 +554,11 @@ def parse_geometry(text: str) -> dict:
             for verts in compute_venue_walls(g["zones"], _connection_xy)
         )
 
-    for cells in _table("Items"):
-        if cells[0].lower() == "id":
-            continue
-        if len(cells) >= 3:
-            try:
-                x, y = float(cells[1]), float(cells[2])
-            except ValueError:
-                continue
-            # Schema is `id | x | y | z | label` with an optional z; _table drops
-            # the empty z cell, so the label is always the LAST column. A trailing
-            # numeric cell means z is present but the label was omitted -> fall
-            # back to the humanized id (otherwise z, e.g. "6", became the label).
-            label = cells[0].replace("_", " ")
-            if len(cells) >= 4:
-                last = cells[-1]
-                try:
-                    float(last)
-                except ValueError:
-                    label = last
-            g["items"][cells[0]] = (x, y, label)
+    from models.contents_loader import _parse_geometry_items_table
+
+    for iid, row in _parse_geometry_items_table(text).items():
+        label = row["label"] or iid.replace("_", " ")
+        g["items"][iid] = (row["x"], row["y"], label)
 
     # Character placement is a scene concern: callers pass scene-resolved
     # ``start_positions`` into the renderers (which override ``starting_positions``
@@ -1393,12 +1378,11 @@ def render_turn_slider_html(
         name in g["landmark_destinations"] for name in g["landmarks"]
     )
     editable_start_ids = set(editable_start_characters or ())
-    # Runtime-created loose items (purchases subsequently dropped, disarmed
-    # weapons, etc.) have no authored GEOMETRY row. Add them to this render from
-    # their live Thing position; authored ids retain their authored marker.
+    # Loose Things use live positions, including items with authored markers.
+    authored_items = dict(g["items"])
     zone_names = {name.upper() for name in g["zones"]}
     for iid, detail in (item_details or {}).items():
-        if iid in g["items"] or not _item_is_loose(detail):
+        if not _item_is_loose(detail):
             continue
         pos = getattr(detail, "position", None)
         zone = str(getattr(detail, "zone", "") or "").upper()
@@ -1810,7 +1794,16 @@ def render_turn_slider_html(
     # items, and characters. The data attributes are the editor's source of
     # truth and can be copied back as a complete VISUALS.md table.
     for visual in _visual_overlays:
+        target = visual["target"]
+        detail = (item_details or {}).get(target)
+        if detail is not None and not _item_is_loose(detail):
+            continue
         x, y = visual["x"], visual["y"]
+        if detail is not None and target in authored_items and target in g["items"]:
+            original_x, original_y, _ = authored_items[target]
+            item_x, item_y, _ = g["items"][target]
+            x += item_x - original_x
+            y += item_y - original_y
         w, h = visual["width"], visual["height"]
         rotation = visual["rotation"]
         p.append(

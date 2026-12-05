@@ -22,8 +22,6 @@ corner. Front window displays shoes. Workbench and tools in the back.
 | display_window  | 12.521 | 1.42 |
 | workbench       | 8.228 | 7.632 |
 | shoe_racks      | 14.454 | 5.999 |
-| stool           | 2.495 | 10.825 |
-| fitting_chair   | 8.007   | 3.999 |
 | leather_rolls   | 12.545  | 11.139 |
 | boot_forms      | 10  | 7.723 |
 | polish_cabinet  | 2.931  | 1.815 |
@@ -51,3 +49,10 @@ corner. Front window displays shoes. Workbench and tools in the back.
 | name       | x   | y   | destination      |
 |------------|-----|-----|------------------|
 | front_door | 8 | 0 | places/driftmoor |
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| stool | 2.495 | 10.825 |  | Stool | stool |
+| fitting_chair | 8.007 | 3.999 |  | Fitting chair | chair |

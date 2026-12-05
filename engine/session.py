@@ -3374,6 +3374,25 @@ def _infer_character_destination(
     return None
 
 
+def _numbered_room_destination(intent_text, scene_geometry):
+    """Resolve an explicit room number to its authored doorway."""
+    if scene_geometry is None:
+        return None
+    match = re.fullmatch(
+        r"(?:i\s+)?(?:go|move|walk|head|return)\s+(?:to|towards?)\s+"
+        r"(?:the\s+)?(?:guest\s+)?room\s+(?:no\.?\s*|#\s*)?(\d+)"
+        r"(?:\s+door)?[.!?]?",
+        (intent_text or "").strip(), re.IGNORECASE,
+    )
+    if match is None:
+        return None
+    number = int(match[1])
+    for name, position in scene_geometry.landmarks.items():
+        if name.casefold() in {f"guest_room_{number}_door", f"room_{number}_door"}:
+            return position.x, position.y, ""
+    return None
+
+
 def _infer_movement_destination(
     intent_text: str,
     scene_geometry: Optional[SceneGeometry],
@@ -3398,6 +3417,10 @@ def _infer_movement_destination(
     """
     if scene_geometry is None or my_pos is None:
         return None
+    room_door = _numbered_room_destination(intent_text, scene_geometry)
+    if room_door is not None:
+        return room_door
+
     words = _dest_tokens(intent_text)
     if not words or not (words & _MOVE_CUE_WORDS):
         return None
@@ -4114,6 +4137,17 @@ def _handle_item_transfer(
                 None,
             )
             return
+        if getattr(item_obj, "furniture_profile", ""):
+            from engine.loadout import furniture_lift_limit
+
+            if not item_obj.pickable or item_obj.weight_lb > furniture_lift_limit(cs):
+                _emit(
+                    f"[ITEM-TRANSFER] {character_id} cannot lift {label}. "
+                    "Describe the failed attempt. Leave the item in place.",
+                    f"{actor_handle} is unable to lift the {label}.",
+                    None,
+                )
+                return
         # Taking unclaimed loot makes you its owner; a thing someone else owns
         # keeps its owner (possession without ownership — theft is Phase 6).
         transfer_thing(
@@ -4160,6 +4194,29 @@ def _handle_item_transfer(
             )
             if not in_hand:
                 loadout.stow_item(cs, item_obj.id)  # no-op safety; keep in pack
+        # Bind the pronoun only after this exact Thing has entered the actor's
+        # possession. A rejected pickup must never act on a different possession.
+        clauses = re.split(
+            r",\s*(?:and\s+|then\s+)?|\s+(?:and(?:\s+then)?|then)\s+",
+            intent_text.strip(), maxsplit=1, flags=re.IGNORECASE,
+        )
+        if (len(clauses) == 2 and item_obj.holder == character_id
+                and re.fullmatch(
+                    r"(?:i\s+)?(?:(?:wear|don|put on)\s+it|put\s+it\s+on)[.!?]?",
+                    clauses[1], re.IGNORECASE,
+                )):
+            from engine import manipulation
+
+            if manipulation.classify_verb("wear it", item_obj) == "wear":
+                result = manipulation.apply_manipulation(
+                    cs, "wear", item_obj, items=None, actor_pos=actor_pos,
+                    actor_zone=actor_zone, character_id=character_id,
+                    game_time=game_time, turn_num=turn_num,
+                )
+                attack_log.extend(result.log)
+                recent_events.extend(result.events)
+                for note in result.memory:
+                    _append_memory_note(cs, note)
         return
 
     if transfer_verb == "drop":
@@ -4903,6 +4960,7 @@ def _persist_world_state(
                 for value in interactions
             ],
             "weapon_spec": getattr(item, "weapon_spec", None),
+            "furniture_profile": getattr(item, "furniture_profile", ""),
             "weapon": asdict(weapon) if is_dataclass(weapon) else None,
             "armor": asdict(armor) if is_dataclass(armor) else None,
             "label": getattr(item, "label", ""),
@@ -7555,23 +7613,15 @@ async def iter_session(
                 scene_geometry,
             )
 
-            from engine.posture import (
-                explicit_posture_landmark,
-                posture_landmark_target,
-                resolve_posture,
-            )
+            from engine.posture import resolve_posture, resolve_seating_target
+
             _posture_requested = resolve_posture(intent.intent or "")
-            _posture_target = posture_landmark_target(
-                intent.intent or "", _posture_requested, scene_geometry,
-                current_positions.get(character_id),
-            )
-            _named_posture_landmark = explicit_posture_landmark(
-                intent.intent or "", _posture_requested, scene_geometry,
-            )
-            _posture_denied = (
-                _named_posture_landmark is not None
-                and _posture_target is None
-            )
+            _posture_target = _posture_denied = None
+            if _posture_requested == "seated":
+                _posture_target, _posture_denied = resolve_seating_target(
+                    intent.intent or "", items, scene_geometry,
+                    current_positions.get(character_id),
+                )
             if _posture_target is not None and adjudication.approved:
                 player_target = _posture_target
                 intent.movement_target = _posture_target
@@ -7642,6 +7692,12 @@ async def iter_session(
                 intent.movement_target = player_target
                 player_waypoints = None  # a more specific target wins over any route
 
+            if adjudication.approved and not use_resolver:
+                room_door = _numbered_room_destination(intent.intent, scene_geometry)
+                if room_door is not None:
+                    player_target = intent.movement_target = room_door
+                    player_waypoints = None
+
             # The model sometimes names its destination only in the free-text
             # INTENT ("Move to the first passage") and leaves MOVEMENT empty,
             # so movement_target is None and the actor never relocates.
@@ -7708,19 +7764,15 @@ async def iter_session(
                         f"text '{intent.intent}'."
                     )
 
-            if _posture_denied and adjudication.approved:
-                # The named landmark is not a supported seating target. Keep
-                # any model-generated movement/narration from pretending the
-                # actor climbed onto it; the posture remains unchanged too.
+            if _posture_denied:
+                # An unresolved support must not move the actor or change posture.
                 player_target = None
                 player_waypoints = None
                 intent.movement_target = None
                 adjudication.movement_target = None
                 attack_log.append(
-                    f"[POSTURE] DENIED by the engine: {character_id} cannot sit "
-                    f"on {_named_posture_landmark.replace('_', ' ')}; it has "
-                    "no authored seating target. Do not narrate movement or "
-                    "sitting there."
+                    f"[POSTURE] DENIED by the engine: {_posture_denied} "
+                    "Tell the player this result. Do not narrate movement or sitting."
                 )
 
             # The model sometimes describes an interaction in the free-text

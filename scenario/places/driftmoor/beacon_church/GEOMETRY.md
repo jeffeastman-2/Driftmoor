@@ -29,12 +29,6 @@ the altar) → garden → residential wing doors along the garden's east edge.
 | garden_gate      | 13.5 | 78 |
 | altar            | 24.112 | 20.273 |
 | hearth           | 6.378  | 6.729 |
-| bench_left       | 31.183  | 11.277 |
-| bench_right      | 31.131 | 14.878 |
-| pew_sw           | 18.299 | 7.906 |
-| pew_se           | 31.176 | 7.917 |
-| pew_nw           | 18.302 | 11.325 |
-| pew_ne           | 18.286 | 14.899 |
 | candle_stand     | 17.874 | 20.144 |
 | steeple_base     | 21 | 26 |
 | graveyard_gate   | 3 | 53.015 |
@@ -43,17 +37,13 @@ the altar) → garden → residential wing doors along the garden's east edge.
 | herb_bed_e       | 8.083 | 69.244 |
 | garden_center    | 13.5 | 65 |
 | sanctuary_door   | 24 | 33 |
-| sanctuary_bed    | 41.342 | 33.629 |
 | sacristy_door    | 24 | 43 |
-| sacristy_table   | 41.454 | 43 |
 | kitchen_door     | 24 | 53 |
 | kitchen_stove    | 41.859 | 50.161 |
 | kitchen_worktable| 34.854 | 53.532 |
 | eldens_room_door | 24 | 63 |
-| eldens_bed       | 41.552 | 63.63 |
 | eldens_desk      | 31.351 | 65.581 |
 | miras_room_door  | 24 | 73 |
-| miras_bed        | 41.762 | 73.629 |
 | miras_chest      | 36.804 | 73.482 |
 
 ---
@@ -115,3 +105,18 @@ the altar) → garden → residential wing doors along the garden's east edge.
 - **vertices:** (16,22) (32.5,22) (32.5,33) (16,33)
 
 ---
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| bench_left | 31.183 | 11.277 |  | Bench left | bench |
+| bench_right | 31.131 | 14.878 |  | Bench right | bench |
+| pew_sw | 18.299 | 7.906 |  | Pew sw | pew |
+| pew_se | 31.176 | 7.917 |  | Pew se | pew |
+| pew_nw | 18.302 | 11.325 |  | Pew nw | pew |
+| pew_ne | 18.286 | 14.899 |  | Pew ne | pew |
+| sanctuary_bed | 41.342 | 33.629 |  | Sanctuary bed | bed |
+| sacristy_table | 41.454 | 43 |  | Sacristy table | table |
+| eldens_bed | 41.552 | 63.63 |  | Eldens bed | bed |
+| miras_bed | 41.762 | 73.629 |  | Miras bed | bed |

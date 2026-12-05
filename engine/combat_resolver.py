@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 from engine.game_rng import rng
+from engine.loadout import combat_armor_class
 import re
 from typing import Optional
 
@@ -286,7 +287,7 @@ class CombatResolver:
         else:
             d20 = rng().randint(1, 20)
         total_roll = d20 + weapon.attack_bonus
-        ac = getattr(target_char, "ac", 10)
+        ac = combat_armor_class(target_session)
         hit = total_roll >= ac
 
         log.append(

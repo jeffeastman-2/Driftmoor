@@ -19,8 +19,6 @@ near the northeast corner.
 | name | x | y | z |
 |---|---|---|---|
 | stair_landing | 29 | 26 | 0 |
-| bed | 8.931 | 25.726 | 4 |
-| writing_table | 17.517 | 28.933 | 4 |
 | iron_chest | 3.93 | 3.551 | 4 |
 | small_stove | 18.928 | 3.619 | 4 |
 | account_shelves | 2.276 | 13.378 | 4 |
@@ -40,3 +38,10 @@ near the northeast corner.
 | name | x | y | destination |
 |---|---|---|---|
 | to_shop | 29 | 26 | places/driftmoor/salt_and_iron |
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| bed | 8.931 | 25.726 |  | Bed | bed |
+| writing_table | 17.517 | 28.933 |  | Writing table | table |

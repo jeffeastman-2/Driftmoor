@@ -23,19 +23,10 @@ south entrance.
 | name               | x    | y    | z |
 |--------------------|------|------|---|
 | front_door         | 20   | 0    | 4 |
-| table_1            | 12.446   | 5.455    | 4 |
-| table_2            | 23.571   | 5.544   | 4 |
-| table_3            | 12.473   | 11.872   | 4 |
-| table_4            | 23.579   | 11.803   | 4 |
 | hearth             | 31.54    | 21.431   | 4 |
 | stage              | 15.814    | 20.429   | 4 |
-| booth_1            | 2.304 | 3.708   | 4 |
-| booth_2            | 2.304 | 9.07   | 4 |
-| booth_3            | 2.304 | 14.432  | 4 |
 | bar_counter        | 35.223   | 7.546    | 4 |
 | bar_cabinet        | 42.401   | 8.912   | 4 |
-| bar_stool_2        | 32.017   | 7.163   | 4 |
-| bar_stool_3        | 32.316   | 3.42  | 4 |
 | kitchen_center     | 39.891   | 26.508   | 4 |
 | kitchen_stove      | 40.539 | 32.414 | 4 |
 | meeting_room_door  | 8    | 25   | 4 |
@@ -87,16 +78,25 @@ south entrance.
 
 ## Items
 
-| id                  | x    | y    | label                  |
-|---------------------|------|------|------------------------|
-| broken_lantern_sign | 20   | -1.5 | Broken lantern sign    |
-| bar_stool           | 32.087   | 10.724    | Bar stool              |
-| service_bell        | 34.526   | 8.17    | Service bell           |
-| room_key_ring       | 42.037   | 10.103    | Room key ring          |
-| ale_tankards        | 35.451   | 2.64    | Ale tankards           |
-| tip_bowl            | 11.28    | 18.141   | Tip bowl               |
-| lute_case           | 18.987    | 21.782   | Lute case              |
-| dice_cup            | 12.996   | 5.682    | Dice cup               |
-| kitchen_knife       | 39.737   | 26.349   | Kitchen knife          |
-| stew_pot            | 41.181   | 32.716   | Stew pot               |
-| coal_scuttle        | 37.31   | 32.715   | Coal scuttle           |
+| id                  | x    | y    | label                  | furniture |
+|---------------------|------|------|------------------------| --- |
+| broken_lantern_sign | 20   | -1.5 | Broken lantern sign    |  |
+| bar_stool           | 32.087   | 10.724    | Bar stool              | bar_stool |
+| service_bell        | 34.526   | 8.17    | Service bell           |  |
+| room_key_ring       | 42.037   | 10.103    | Room key ring          |  |
+| ale_tankards        | 35.451   | 2.64    | Ale tankards           |  |
+| tip_bowl            | 11.28    | 18.141   | Tip bowl               |  |
+| lute_case           | 18.987    | 21.782   | Lute case              |  |
+| dice_cup            | 12.996   | 5.682    | Dice cup               |  |
+| kitchen_knife       | 39.737   | 26.349   | Kitchen knife          |  |
+| stew_pot            | 41.181   | 32.716   | Stew pot               |  |
+| coal_scuttle        | 37.31   | 32.715   | Coal scuttle           |  |
+| table_1 | 12.446 | 5.455 | Table 1 | table |
+| table_2 | 23.571 | 5.544 | Table 2 | table |
+| table_3 | 12.473 | 11.872 | Table 3 | table |
+| table_4 | 23.579 | 11.803 | Table 4 | table |
+| booth_1 | 2.304 | 3.708 | Booth 1 | booth |
+| booth_2 | 2.304 | 9.07 | Booth 2 | booth |
+| booth_3 | 2.304 | 14.432 | Booth 3 | booth |
+| bar_stool_2 | 32.017 | 7.163 | Bar stool 2 | bar_stool |
+| bar_stool_3 | 32.316 | 3.42 | Bar stool 3 | bar_stool |

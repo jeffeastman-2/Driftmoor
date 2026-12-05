@@ -25,16 +25,12 @@ Herb garden on the west side. Ivy on walls.
 | bookshelves     | 26.649  | 9.413  |
 | fireplace       | 13.266  | 2.645  |
 | lab_door        | 16 | 6.785  |
-| lab_table       | 22.942 | 2.196  |
 | obelisk_notes   | 21.035 | 2.263  |
 | bedroom_door    | 8  | 14.5  |
 | garden_door     | 0  | 11  |
 | herb_garden     | -3 | 11  |
-| narrow_bed      | 4 | 19 |
 | wardrobe        | 14.041 | 19.284 |
-| bedside_table   | 7.243 | 20.649 |
 | containment_dome | 19.944 | 11.141 |
-| map_table       | 8.149 | 6.365 |
 
 ---
 
@@ -85,6 +81,10 @@ opt-out story). STUDY/HERB_GARDEN stays open via garden_door.
 
 ## Items
 
-| id | x | y | label |
-|---|---|---|---|
-| obelisk_shard_contained_specimen | 19.943 | 10.819 | Obelisk Shard (Contained Specimen) |
+| id | x | y | label | furniture |
+|---|---|---|---| --- |
+| obelisk_shard_contained_specimen | 19.943 | 10.819 | Obelisk Shard (Contained Specimen) |  |
+| lab_table | 22.942 | 2.196 | Lab table | table |
+| narrow_bed | 4 | 19 | Narrow bed | bed |
+| bedside_table | 7.243 | 20.649 | Bedside table | table |
+| map_table | 8.149 | 6.365 | Map table | table |

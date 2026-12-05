@@ -367,7 +367,7 @@ def test_broken_lantern_items_live_in_their_physical_subplaces():
     storage = configure_from_place_path(f"{base}/storage_room")
 
     assert {"ledger_book", "sealed_letter"}.isdisjoint(main.items)
-    assert set(meeting.items) == {"ledger_book", "sealed_letter"}
+    assert set(meeting.items) == {"ledger_book", "round_table", "sealed_letter"}
     assert {
         "spare_blanket", "crate_saltfish", "candle_stub_bundle"
     }.isdisjoint(main.items)
@@ -420,3 +420,13 @@ def test_broken_lantern_meeting_room_has_a_clear_routed_approach(start):
         position = (waypoint[0], waypoint[1], real_zone)
 
     assert position[2] == "MEETING_ROOM"
+
+
+def test_weary_traveler_numbered_room_chooses_its_own_door_from_the_stairs():
+    cfg = configure_from_place_path("places/driftmoor/weary_traveler/upstairs")
+    for number in range(1, 7):
+        door = cfg.scene_geometry.landmarks[f"guest_room_{number}_door"]
+        assert _infer_movement_destination(
+            f"I go to room {number}", cfg.scene_geometry,
+            (27.5, 5, "STAIR_LANDING"),
+        ) == (door.x, door.y, "")

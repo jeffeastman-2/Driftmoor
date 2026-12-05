@@ -10,6 +10,7 @@ tests (test_combat_resolver) are unchanged.
 from __future__ import annotations
 
 from engine.game_rng import rng
+from engine.loadout import combat_armor_class
 import re
 
 from models.space_time import Position
@@ -148,8 +149,7 @@ def _resolve_attacks(
                         )
                         continue
 
-        target_char = characters[target_id].character
-        ac = getattr(target_char, "ac", 10)
+        ac = combat_armor_class(characters[target_id])
         d20 = rng().randint(1, 20)
         total_roll = d20 + hit_bonus
 

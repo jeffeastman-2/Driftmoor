@@ -18,7 +18,7 @@ A cracked iron lantern hangs above the front door on a bent bracket. The glass i
 ### bar_stool
 *Emoji:* 🪑
 
-One loose, mismatched oak stool stands at the end of the bar, repaired with rope lashings and light enough to lift in a hurry. The remaining stools are ordinary fixed furnishings.
+One loose, mismatched oak stool stands at the end of the bar, repaired with rope lashings and light enough to lift in a hurry. The other two stools are ordinary oak stools that can also be lifted.
 
 *(Pickup-able.)*
 

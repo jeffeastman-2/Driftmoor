@@ -21,10 +21,8 @@ side. Smells of herbs and dried flowers.
 |-----------------|------|------|
 | front_door      | 9.5  | 0  |
 | hearth          | 2.402  | 4.4  |
-| rocking_chair   | 10.486  | 7.988  |
 | remedy_shelf    | 17.694 | 5.397  |
 | treatment_door  | 9.5  | 9.5  |
-| treatment_cot   | 4.816  | 15.895  |
 | herb_garden     | 24 | 11  |
 | garden_archway  | 19.5 | 7 |
 
@@ -55,3 +53,10 @@ side. Smells of herbs and dried flowers.
 | name       | x   | y   | destination      |
 |------------|-----|-----|------------------|
 | front_door | 9.5 | 0 | places/driftmoor |
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| rocking_chair | 10.486 | 7.988 |  | Rocking chair | chair |
+| treatment_cot | 4.816 | 15.895 |  | Treatment cot | cot |

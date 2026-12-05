@@ -1465,6 +1465,9 @@ def restore_place_state(
             item.owner = state.get("owner")
             item.zone = state.get("zone") or getattr(item, "zone", None)
             item.state = state.get("state") or getattr(item, "state", {}) or {}
+            definition = state.get("definition") or {}
+            if getattr(item, "furniture_profile", "") and "affordances" in definition:
+                item.affordances = set(definition["affordances"])
             if state.get("discovered_by") is not None:
                 item.discovered_by = set(state["discovered_by"])
             carry = state.get("carry_state")

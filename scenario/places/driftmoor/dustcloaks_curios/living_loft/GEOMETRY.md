@@ -21,7 +21,6 @@ the southeast corner.
 | backroom_stair      | 17.21   | 4.455 | 0 |
 | reinforced_cabinets | 6.3    | 11.554   | 4 |
 | locked_chest        | 8.61   | 5.504   | 4 |
-| narrow_bed          | 3.942    | 5.779   | 4 |
 | wardrobe            | 11.674    | 10.483   | 4 |
 
 ---
@@ -46,3 +45,9 @@ the southeast corner.
 | name             | x  | y   | destination                                  |
 |------------------|----|-----|----------------------------------------------|
 | to_backroom      | 16 | 4.5 | places/driftmoor/dustcloaks_curios          |
+
+## Items
+
+| id | x | y | z | label | furniture |
+|---|---|---|---|---|---|
+| dustcloaks_narrow_bed | 3.942 | 5.779 |  | Narrow bed | bed |
