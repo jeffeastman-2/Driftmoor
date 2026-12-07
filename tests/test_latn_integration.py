@@ -364,3 +364,26 @@ def test_surface_pp_filters_grounded_noun_phrase():
     assert resolve_surface_pickup("pick up the dagger on table 4", items, (1, 1)) == (
         None, "There is no matching item to pick up on Table 4.",
     )
+
+
+def test_pickup_followup_refreshes_pronoun_promise_after_pickup():
+    from engine.latn_resolver import parse_pickup_sequence, resolve_deferred_item
+    from latn.lexer.grounding_promise import GroundingPromise
+    from models.thing import Thing
+
+    backpack = Thing("backpack", label="Backpack", pickable=True)
+    cloak = Thing("cloak", label="Cloak", pickable=True)
+    lexicon, adapter = latn_integration.build_context(
+        {thing.id: thing for thing in (backpack, cloak)}, {}, "",
+    )
+    adapter.remember_item(cloak)
+    item, followup = parse_pickup_sequence(
+        "I pick up the backpack and wear it", lexicon=lexicon, adapter=adapter,
+    )
+    assert item is backpack
+    assert isinstance(followup.noun_phrase.grounding, GroundingPromise)
+    assert resolve_deferred_item(followup) is cloak
+
+    backpack.holder = "gil"
+    adapter.remember_item(backpack)
+    assert resolve_deferred_item(followup) is backpack

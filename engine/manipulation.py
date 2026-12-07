@@ -160,6 +160,11 @@ def find_consumed_scene_thing(cs, intent_text: str, items: Optional[dict]):
     return None
 
 
+def can_wear(thing) -> bool:
+    affordances = getattr(thing, "affordances", set()) or set()
+    return WEAPON not in affordances and (WEARABLE in affordances or _is_pack_like_container(thing))
+
+
 def classify_verb(intent_text: str, thing) -> Optional[str]:
     """Map free-text intent + the target's affordances to a canonical verb:
     ``drop`` / ``sheathe`` / ``draw`` / ``wear`` / ``remove`` / ``eat`` (or None).
@@ -192,15 +197,11 @@ def classify_verb(intent_text: str, thing) -> Optional[str]:
         WEARABLE in aff or carry_loc == "worn" or _is_pack_like_container(thing)
     ):
         return "remove"
-    if WEAPON not in aff and "wear" in verbs and (
-        WEARABLE in aff or _is_pack_like_container(thing)
-    ):
+    if "wear" in verbs and can_wear(thing):
         return "wear"
     if WEARABLE in aff and WEAPON not in aff:
         if "remove" in verbs:
             return "remove"
-        if "wear" in verbs:
-            return "wear"
     if HOLDABLE in aff and WEAPON not in aff:
         if tv == "drop":
             return "drop"

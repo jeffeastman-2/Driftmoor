@@ -24,7 +24,7 @@ from models.item import Interaction, Item
 
 
 def build_context(items: dict, characters: dict, actor_zone: str,
-                  scene_geometry=None, venues=None, catalog=None):
+                  scene_geometry=None, venues=None, catalog=None, *, recent_item_id=None):
     """Build (lexicon, adapter) for LATN resolution this turn.
 
     ``characters`` values may be CharacterSession or Character — both the
@@ -67,6 +67,12 @@ def build_context(items: dict, characters: dict, actor_zone: str,
         venues=venue_list, catalog=catalog_list,
         landmarks=(getattr(scene_geometry, "landmarks", {}) or {})
         if scene_geometry is not None else {})
+    from models.thing import CONSUMED
+
+    recent = context_items.get(recent_item_id)
+    if (recent is not None and getattr(getattr(recent, "carry", None), "location", None) != CONSUMED
+            and (not actor_zone or (recent.zone or "").casefold() == actor_zone.casefold())):
+        adapter.remember_item(recent)
     return lexicon, adapter
 
 
@@ -309,6 +315,7 @@ def resolve_item_interaction(
     characters: Optional[dict],
     character_zone: Optional[str],
     scene_geometry=None,
+    recent_item_id=None,
 ) -> Optional[Tuple[Item, Interaction]]:
     """LATN-first resolution with shallow fallback.
 
@@ -341,7 +348,7 @@ def resolve_item_interaction(
     if items and characters:
         from engine import latn_resolver
         lexicon, adapter = build_context(
-            items, characters, character_zone or "", scene_geometry,
+            items, characters, character_zone or "", scene_geometry, recent_item_id=recent_item_id,
         )
         return latn_resolver.resolve_item_interaction(
             intent_text,
@@ -366,6 +373,7 @@ def infer_interaction_target(
     characters: Optional[dict],
     character_zone: Optional[str],
     scene_geometry=None,
+    *, recent_item_id=None,
 ) -> Optional[str]:
     """LATN-first interaction-target inference, shallow fallback.
 
@@ -380,7 +388,7 @@ def infer_interaction_target(
     if items and characters:
         from engine import latn_resolver
         lexicon, adapter = build_context(
-            items, characters, character_zone or "", scene_geometry,
+            items, characters, character_zone or "", scene_geometry, recent_item_id=recent_item_id,
         )
         # Only an INTERACTION/transfer verb's object is an interaction target;
         # a movement verb's grounded NP is a destination, not something to

@@ -153,6 +153,8 @@ def _resolve_object(vp, adapter, verb=None) -> Tuple[Optional[Item], bool]:
     np = getattr(vp, "noun_phrase", None)
     if np is None:
         return None, False
+    if (getattr(np, "pronoun", None) or "").casefold() == "it":
+        return resolve_deferred_item(vp), False
     items = _entities_of_kind(adapter.resolve_noun_phrase(np), "item")
     items = _prefer_affordance(items, verb)
     winner = _unique_winner(items)
@@ -273,17 +275,8 @@ def resolve_actions(intent_text: str, *, lexicon, adapter) -> List[ResolvedActio
     # "to"-PP on the subject and one with it on the predicate — so we dedup on
     # (verb, object) and PREFER the variant that grounded a recipient.
     #
-    # TODO(pronoun-anaphora): cross-clause pronouns — "pick up the mace AND
-    # give IT to Amara". "it" is grounded eagerly at L2 against parse-time
-    # recency, which can't see an antecedent created/referenced by an earlier
-    # clause of the same sentence. This is a LATN-CORE problem, not ours:
-    # native Engraf has it too ("create a box and move it to [1,2,3]" yields
-    # 0 VPs — "it" doesn't ground, so the move VP fails policy and the parse
-    # is dropped). Agreed model: a pronoun is ALWAYS a deferred *grounding
-    # promise*, forced by the executor against the recency at force-time
-    # (seeded with scene/turn referents, extended per clause). Root fix lives
-    # in Engraf (resolve_pronoun / L2). Until then a pronoun object yields
-    # item=None.
+    # This API resolves against one snapshot. Sequential execution keeps the
+    # parsed phrases and refreshes their grounding after earlier actions run.
     merged: "dict[tuple, ResolvedAction]" = {}
     for sp in (getattr(result, "sentence_phrases", None) or []):
         for vp in _predicate_vps(sp):
@@ -384,6 +377,117 @@ def _parse_predicate_vps(intent_text: str, *, lexicon, adapter):
         result = executor.execute_layer5(intent_text or "")
     for sp in (getattr(result, "sentence_phrases", None) or []):
         yield from _predicate_vps(sp)
+
+
+def parse_pickup_sequence(intent_text, *, lexicon, adapter):
+    """Return a pickup item and the parsed VP that follows it."""
+    from engine.latn import (
+        LATNLayerExecutor, PermissiveSPPolicy, PermissiveVPPolicy,
+        use_lexicon, use_sp_policy, use_vp_policy,
+    )
+
+    executor = LATNLayerExecutor(adapter)
+
+    def clause_vps(words):
+        result = executor.execute_layer5(" ".join(words))
+        for hypothesis in result.hypotheses:
+            substantive = [token for token in hypothesis.tokens if not token.isa("punct")]
+            if len(substantive) == 1 and substantive[0].isa("SP"):
+                sentence = substantive[0].phrase
+                subject = sentence.subject
+                if subject is not None and (
+                    (getattr(subject, "pronoun", None) or "").casefold() != "i"
+                    or subject.prepositions
+                ):
+                    continue
+                vps = _predicate_vps(sentence)
+                if len(vps) == 1 and not vps[0].vector.isa("neg"):
+                    yield vps[0]
+
+    with use_lexicon(lexicon), use_vp_policy(PermissiveVPPolicy()), \
+            use_sp_policy(PermissiveSPPolicy()):
+        atoms = executor.execute_layer1(intent_text)
+        if not atoms.hypotheses:
+            return None
+        tokens = atoms.hypotheses[0].tokens
+        if tokens and tokens[-1].word in {".", "!", "?"}:
+            tokens = tokens[:-1]
+        words = [token.word.casefold() for token in tokens]
+        for index, token in enumerate(tokens):
+            if not (token.isa("comma") or token.isa("and") or words[index] == "then"):
+                continue
+            start = index + 1
+            while start < len(tokens) and (tokens[start].isa("and") or words[start] == "then"):
+                start += 1
+            followup = words[start:]
+            if any(token.isa("neg") for token in tokens[start:]):
+                continue
+
+            # LATN recognizes the lexicon's contiguous "put on". Normalize
+            # its split-particle form using the same lexical verb entry.
+            offset = 1 if followup[:1] == ["i"] else 0
+            tail = followup[offset:]
+            if len(tail) >= 3 and tail[1] == "it" and tokens[start + offset + 2].isa("prep"):
+                compound = lexicon.get(f"{tail[0]} {tail[2]}")
+                if _vec_isa(compound, "verb"):
+                    followup = followup[:offset] + [tail[0], tail[2], tail[1], *tail[3:]]
+
+            following_vp = next(
+                (vp for vp in clause_vps(followup)
+                 if _vp_isa(vp, "wear", "give", "drop", "drink")
+                 and getattr(vp.noun_phrase, "pronoun", None) == "it"),
+                None,
+            )
+            if following_vp is None:
+                continue
+            for vp in clause_vps(words[:index]):
+                if (_vp_isa(vp, "take") and vp.noun_phrase is not None
+                        and not vp.prepositions and not vp.noun_phrase.prepositions):
+                    item, _ = _resolve_object(vp, adapter, "take")
+                    if item is not None and item.pickable:
+                        return item, following_vp
+    return None
+
+
+def resolve_followup_destination(vp, adapter, actor_pos):
+    """Resolve the parsed surface PP and check placement reach at execution."""
+    from engine.latn_adapter import _np_text
+    from engine.manipulation import item_in_reach, surface_names
+    from models.thing import CONSUMED, SUPPORTS_ITEMS
+
+    prepositions = (*vp.prepositions, *vp.noun_phrase.prepositions)
+    for pp in prepositions:
+        if pp.preposition not in {"on", "onto", "on top of"}:
+            continue
+        name = _np_text(pp.noun_phrase).strip().casefold().replace("_", " ")
+        if name in {"floor", "ground"}:
+            return None, None
+        surfaces = [
+            (score, entity) for score, entity in _entities_of_kind(
+                adapter.resolve_noun_phrase(pp.noun_phrase), "item"
+            )
+            if SUPPORTS_ITEMS in entity.item.affordances and entity.item.position is not None
+            and not entity.item.holder and entity.item.carry.location != CONSUMED
+            and name in surface_names(entity.item)
+        ]
+        winner = _unique_winner(surfaces)
+        if winner is None:
+            return None, "The destination surface is unclear or unavailable."
+        if not item_in_reach(winner.item, actor_pos):
+            return None, f"{winner.item.label or winner.item.id} is out of reach."
+        return winner.item, None
+    return (None, "The drop destination is unsupported.") if prepositions else (None, None)
+
+
+def resolve_deferred_item(vp):
+    """Force the parsed object's grounding against the current scene."""
+    from engine.latn import force_grounding
+
+    grounding = force_grounding(vp.noun_phrase, refresh=True)
+    objects = grounding.get("scene_objects", ()) if grounding is not None else ()
+    if len(objects) == 1 and getattr(objects[0], "kind", None) == "item":
+        return objects[0].item
+    return None
 
 
 def resolve_pickup_on_surface(intent_text, surface, *, lexicon, adapter):

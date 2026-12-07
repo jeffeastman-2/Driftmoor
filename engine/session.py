@@ -110,6 +110,7 @@ class CharacterSession:
     # Python-owned episodic memory used to reinforce continuity in prompts.
     episodic_memory: list[str] = field(default_factory=list)
     recent_interactions: list[str] = field(default_factory=list)
+    recent_item_id: str | None = None
     # People this character has encountered, keyed by stable character id.
     # Unlike the scene cast, this survives transitions and checkpoint reloads.
     known_people: dict[str, str] = field(default_factory=dict)
@@ -4119,6 +4120,7 @@ def _handle_item_transfer(
     authored_response: Optional[str],
     recipient_override: Optional[str] = None,
     drop_surface=None,
+    pickup_followup=None,
 ) -> None:
     """Apply a take/drop/give possession change and log the outcome.
 
@@ -4176,6 +4178,21 @@ def _handle_item_transfer(
                     None,
                 )
                 return
+        from engine import manipulation
+        from models.thing import DRINKABLE
+        from engine.latn_integration import build_context
+        from engine.latn_resolver import (
+            _canonical_verb, _resolve_recipient, parse_pickup_sequence,
+            resolve_deferred_item, resolve_followup_destination,
+        )
+        from engine.verb_resolver import authored_transfer_response
+
+        if pickup_followup is None and manipulation.can_wear(item_obj):
+            lexicon, adapter = build_context({item_obj.id: item_obj}, {}, actor_zone)
+            sequence = parse_pickup_sequence(intent_text, lexicon=lexicon, adapter=adapter)
+            if sequence is not None and sequence[0] is item_obj:
+                pickup_followup = (adapter, sequence[1])
+
         # Taking unclaimed loot makes you its owner; a thing someone else owns
         # keeps its owner (possession without ownership — theft is Phase 6).
         transfer_thing(
@@ -4222,29 +4239,46 @@ def _handle_item_transfer(
             )
             if not in_hand:
                 loadout.stow_item(cs, item_obj.id)  # no-op safety; keep in pack
-        # Bind the pronoun only after this exact Thing has entered the actor's
-        # possession. A rejected pickup must never act on a different possession.
-        clauses = re.split(
-            r",\s*(?:and\s+|then\s+)?|\s+(?:and(?:\s+then)?|then)\s+",
-            intent_text.strip(), maxsplit=1, flags=re.IGNORECASE,
-        )
-        if (len(clauses) == 2 and item_obj.holder == character_id
-                and re.fullmatch(
-                    r"(?:i\s+)?(?:(?:wear|don|put on)\s+it|put\s+it\s+on)[.!?]?",
-                    clauses[1], re.IGNORECASE,
-                )):
-            from engine import manipulation
-
-            if manipulation.classify_verb("wear it", item_obj) == "wear":
-                result = manipulation.apply_manipulation(
-                    cs, "wear", item_obj, items=None, actor_pos=actor_pos,
-                    actor_zone=actor_zone, character_id=character_id,
-                    game_time=game_time, turn_num=turn_num,
-                )
-                attack_log.extend(result.log)
-                recent_events.extend(result.events)
-                for note in result.memory:
-                    _append_memory_note(cs, note)
+        if item_obj.holder != character_id or pickup_followup is None:
+            return
+        adapter, followup = pickup_followup
+        adapter.remember_item(item_obj)
+        target = resolve_deferred_item(followup)
+        if target is not item_obj:
+            return
+        verb = _canonical_verb(followup)
+        if verb in {"give", "drop"}:
+            recipient = _resolve_recipient(followup, adapter) if verb == "give" else None
+            surface, reason = (
+                resolve_followup_destination(followup, adapter, actor_pos)
+                if verb == "drop" else (None, None)
+            )
+            if verb == "give" and (recipient not in active_characters or recipient == character_id):
+                reason = "The recipient is unclear or absent."
+            if reason:
+                _emit(f"[ITEM-TRANSFER] {reason}", reason, None)
+                return
+            _handle_item_transfer(
+                transfer_verb=verb, item_obj=target, label=label, character_id=character_id,
+                characters=characters, active_characters=active_characters,
+                current_positions=current_positions, intent_text="", actor_zone=actor_zone,
+                turn_num=turn_num, game_time=game_time, attack_log=attack_log,
+                recent_events=recent_events, cs=cs,
+                authored_response=authored_transfer_response(target, verb),
+                recipient_override=recipient, drop_surface=surface,
+            )
+        elif (verb == "wear" and manipulation.can_wear(target)) or (
+            verb == "drink" and DRINKABLE in target.affordances
+        ):
+            result = manipulation.apply_manipulation(
+                cs, verb, target, items=None, actor_pos=actor_pos,
+                actor_zone=actor_zone, character_id=character_id,
+                game_time=game_time, turn_num=turn_num,
+            )
+            attack_log.extend(result.log)
+            recent_events.extend(result.events)
+            for note in result.memory:
+                _append_memory_note(cs, note)
         return
 
     if transfer_verb == "drop":
@@ -4925,6 +4959,7 @@ def _save_turn(
             char_id: {
                 "episodic": cs.episodic_memory,
                 "recent_interactions": cs.recent_interactions,
+                "recent_item_id": cs.recent_item_id,
                 "known_people": cs.known_people,
                 "last_zone_seen": cs.last_zone_seen,
             }
@@ -5208,6 +5243,7 @@ def load_resume_state(
         cs = characters[char_id]
         cs.episodic_memory = list(mem.get("episodic", []))
         cs.recent_interactions = list(mem.get("recent_interactions", []))
+        cs.recent_item_id = mem.get("recent_item_id")
         cs.known_people = dict(mem.get("known_people", {}))
         cs.last_zone_seen = (mem.get("last_zone_seen") or "").upper()
 
@@ -7816,6 +7852,19 @@ async def iter_session(
             # player_waypoints carries the rest for the per-leg walk below.
             from engine.manipulation import split_surface_pickup_then_move
 
+            pickup_sequence = None
+            if items and adjudication.approved and not use_resolver:
+                from engine.latn_integration import build_context
+                from engine.latn_resolver import parse_pickup_sequence
+
+                lexicon, sequence_adapter = build_context(
+                    items, {cid: characters[cid] for cid in active_characters if cid in characters},
+                    actor_zone_before, scene_geometry=scene_geometry,
+                )
+                pickup_sequence = parse_pickup_sequence(
+                    intent.intent, lexicon=lexicon, adapter=sequence_adapter,
+                )
+
             pickup_text, move_after_pickup = split_surface_pickup_then_move(intent.intent, items)
             move_text, *drop_clause = re.split(
                 r"\s+(?:and(?:\s+then)?|then)\s+(?=(?:i\s+)?(?:drop|put down|set down)\b)",
@@ -7937,14 +7986,18 @@ async def iter_session(
                 item_in_reach, resolve_drop_surface, resolve_surface_pickup,
             )
 
-            drop_surface, drop_denied = resolve_drop_surface(
-                placement_text, items, (
-                    player_waypoints[-1] if player_waypoints else _explicit_coordinate
-                ) or current_positions.get(character_id, (0.0, 0.0, "")),
-            )
-            pickup_item, pickup_denied = resolve_surface_pickup(
-                pickup_text, items, current_positions.get(character_id, (0.0, 0.0, "")),
-            )
+            if pickup_sequence is not None:
+                pickup_item, _ = pickup_sequence
+                pickup_denied = drop_surface = drop_denied = None
+            else:
+                drop_surface, drop_denied = resolve_drop_surface(
+                    placement_text, items, (
+                        player_waypoints[-1] if player_waypoints else _explicit_coordinate
+                    ) or current_positions.get(character_id, (0.0, 0.0, "")),
+                )
+                pickup_item, pickup_denied = resolve_surface_pickup(
+                    pickup_text, items, current_positions.get(character_id, (0.0, 0.0, "")),
+                )
             if pickup_item is not None:
                 intent.interaction_target = pickup_item.id
             picked_up_before_move = False
@@ -8001,7 +8054,7 @@ async def iter_session(
                 )[2]
                 _inferred_target = infer_interaction_target(
                     intent.intent, items, characters, _infer_zone,
-                    scene_geometry,
+                    scene_geometry, recent_item_id=cs.recent_item_id,
                 )
                 if _inferred_target:
                     intent.interaction_target = _inferred_target
@@ -8037,6 +8090,7 @@ async def iter_session(
                     characters=characters,
                     character_zone=_actor_zone,
                     scene_geometry=scene_geometry,
+                    recent_item_id=cs.recent_item_id,
                 )
                 if _resolved is not None:
                     _it_obj, _ = _resolved
@@ -8436,6 +8490,21 @@ async def iter_session(
             # sufficient for the narrator.
             _kit_manip_applied = picked_up_before_move
 
+            if adjudication.approved and pickup_sequence is not None:
+                from engine.verb_resolver import authored_transfer_response
+
+                item, followup = pickup_sequence
+                _handle_item_transfer(
+                    transfer_verb="take", item_obj=item, label=item.label or item.id,
+                    character_id=character_id, characters=characters,
+                    active_characters=active_characters, current_positions=current_positions,
+                    intent_text=intent.intent, actor_zone=post_zone, turn_num=turn_num,
+                    game_time=game_time, attack_log=attack_log, recent_events=recent_events,
+                    cs=cs, authored_response=authored_transfer_response(item, "take"),
+                    pickup_followup=(sequence_adapter, followup),
+                )
+                _kit_manip_applied = True
+
             # Kit possession verbs (draw / sheathe / drop / wear) on a weapon or
             # armor. The scene take/drop machinery only knows scene Things, so a
             # kit possession used to no-op silently. The unified affordance-gated
@@ -8583,6 +8652,7 @@ async def iter_session(
                         characters=characters,
                         character_zone=actor_zone,
                         scene_geometry=scene_geometry,
+                        recent_item_id=cs.recent_item_id,
                     )
                 if (
                     transfer_verb is None
@@ -8707,6 +8777,7 @@ async def iter_session(
                             response = (interaction_obj.response or "").strip()
 
                             if response:
+                                cs.recent_item_id = item_obj.id
                                 attack_log.append(
                                     f"[ITEM-INTERACTION] {character_id} {interaction_obj.verb} "
                                     f"{label}: {response}"

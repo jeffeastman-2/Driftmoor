@@ -245,6 +245,10 @@ class DriftmoorSceneAdapter:
         results.sort(key=lambda pair: pair[0], reverse=True)
         return results
 
+    def remember_item(self, item) -> None:
+        """Record an item referenced by a successfully executed action."""
+        self._recent.append(self._item_entity(item))
+
     def resolve_pronoun(self, pronoun: str) -> List[object]:
         p = (pronoun or "").lower()
         if p in ("they", "them"):

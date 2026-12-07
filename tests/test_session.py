@@ -1782,7 +1782,16 @@ class TestItemTransferHandModel:
         # The narrator log carries the authored description for a detailed look.
         assert any("pitch-soaked torch" in line for line in log)
 
-    def test_take_and_wear_it_uses_the_thing_just_picked_up(self):
+    @pytest.mark.parametrize("command, worn", [
+        ("I pick up the backpack and wear it", True),
+        ("I pick up the backpack and I wear it.", True),
+        ("I pick up the backpack, then put it on", True),
+        ("I pick up the backpack then don it", True),
+        ("I pick up the backpack and do not wear it", False),
+        ("I pick up the backpack and wear the cloak", False),
+        ("I pick up the backpack and you wear it", False),
+    ])
+    def test_take_and_wear_it_uses_the_thing_just_picked_up(self, command, worn):
         from models.thing import Thing, WEARABLE, WORN
 
         cs, _ = self._setup()
@@ -1790,11 +1799,11 @@ class TestItemTransferHandModel:
         cs.things = []
         pack = Thing(id="backpack", label="Backpack", pickable=True,
                      affordances={WEARABLE}, zone="ROOM")
-        self._transfer("take", cs, pack, "I pick up the backpack and wear it")
+        self._transfer("take", cs, pack, command)
         assert pack.holder == "gil"
-        assert pack.carry.location == WORN
+        assert (pack.carry.location == WORN) is worn
         assert pack.id in cs.character.inventory
-        assert cs.held_items == []
+        assert cs.held_items == ([] if worn else [pack.id])
 
     def test_stow_moves_to_pack_keeping_item(self):
         from engine import loadout
@@ -4308,3 +4317,80 @@ def test_pick_up_from_table_then_move_keeps_the_two_targets_separate(aeliana_ses
     assert action.adjudication.new_position[:2] == (27, 6)
     assert dagger.holder == "aeliana"
     assert dagger.id in aeliana_session.held_items
+
+
+@pytest.mark.parametrize("followup", ["give it to Bran", "drop it on Table 2", "drop it on Table 4", "drink it"])
+def test_pickup_followup_uses_pronoun_promise_in_session(aeliana_session, followup, monkeypatch):
+    from engine import latn_resolver
+    from models.space_time import Position
+    from models.thing import CONSUMED, DRINKABLE, HOLDABLE, SUPPORTS_ITEMS, Thing
+
+    bran = CharacterSession(
+        character=PlayerCharacter(id="bran", name="Bran", race="Human", character_type="player"),
+        condition=aeliana_session.condition, soul="", identity="", initial_scene="",
+    )
+    item = Thing("potion", label="Potion", position=Position(1, 2), zone="ROOM",
+                 pickable=True, affordances={HOLDABLE, DRINKABLE})
+    table = Thing("table_2", label="Table 2", position=Position(2, 2), zone="ROOM",
+                  surface_height_ft=3, affordances={SUPPORTS_ITEMS})
+    distant_table = Thing("table_4", label="Table 4", position=Position(20, 2), zone="ROOM",
+                          surface_height_ft=3, affordances={SUPPORTS_ITEMS})
+    items = {thing.id: thing for thing in (item, table, distant_table)}
+    resolved = []
+    force = latn_resolver.resolve_deferred_item
+
+    def record_resolution(vp):
+        target = force(vp)
+        if target is item:
+            resolved.append(target.holder)
+        return target
+
+    monkeypatch.setattr(latn_resolver, "resolve_deferred_item", record_resolution)
+
+    async def command(_system, _user):
+        return f"**INTENT** — I pick up the potion and {followup}.\n**TARGET** — potion"
+
+    asyncio.run(run_session(
+        {"aeliana": aeliana_session, "bran": bran},
+        {"aeliana": RoleSet(player_left=PlayerLeft(call_llm=command))},
+        num_turns=1, items=items,
+        initial_positions={"aeliana": (1, 2, "ROOM"), "bran": (2, 2, "ROOM")},
+    ))
+
+    assert resolved == ["aeliana"]
+    if followup.endswith("Table 4"):
+        assert item.holder == "aeliana"
+        assert item.id in aeliana_session.character.inventory
+        return
+    if followup.startswith("give"):
+        assert item.holder == "bran"
+        assert item.id in bran.character.inventory
+    elif followup.startswith("drop"):
+        assert item.holder is None
+        assert item.position == Position(2, 2, 3)
+    else:
+        assert item.carry.location == CONSUMED
+        assert item.holder is None
+    assert item.id not in aeliana_session.character.inventory
+
+
+def test_open_it_uses_the_item_examined_on_the_previous_turn(aeliana_session):
+    from models.space_time import Position
+    from models.thing import Interaction, Thing
+
+    chest = Thing("chest", label="Chest", position=Position(1, 2), zone="ROOM",
+                  interactions=[
+                      Interaction(verb="examine", response="The chest has a brass latch."),
+                      Interaction(verb="open", response="The brass latch clicks open."),
+                  ])
+    commands = iter(("I examine the chest", "I open it"))
+
+    async def command(_system, _user):
+        return f"**INTENT** — {next(commands)}"
+
+    asyncio.run(run_session(
+        {"aeliana": aeliana_session},
+        {"aeliana": RoleSet(player_left=PlayerLeft(call_llm=command))},
+        num_turns=2, items={chest.id: chest}, initial_positions={"aeliana": (1, 2, "ROOM")},
+    ))
+    assert any("brass latch clicks open" in note for note in aeliana_session.episodic_memory)

@@ -36,6 +36,7 @@ from latn.lexer.spatial_policy import (
     set_active_spatial_policy,
     use_spatial_policy,
 )
+from latn.lexer.grounding_promise import force_grounding
 from latn.lexer.vector_space import VectorSpace, vector_from_features
 from latn.An_N_Space_Model.vocabulary import FUNCTION_WORDS
 from latn.An_N_Space_Model.vector_dimensions import register_dimensions
@@ -60,6 +61,7 @@ __all__ = [
     "PermissiveSpatialPolicy",
     "set_active_spatial_policy",
     "use_spatial_policy",
+    "force_grounding",
     "VectorSpace",
     "vector_from_features",
     "FUNCTION_WORDS",
