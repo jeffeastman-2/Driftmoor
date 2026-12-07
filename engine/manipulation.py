@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
-from models.thing import DRINKABLE, EDIBLE, HOLDABLE, WEAPON, WEARABLE
+from models.thing import DRINKABLE, EDIBLE, HOLDABLE, SUPPORTS_ITEMS, WEAPON, WEARABLE
 
 
 # Kit-manipulation verb signals classify_verb reads (grounded by LATN, not regex;
@@ -218,50 +218,126 @@ def classify_verb(intent_text: str, thing) -> Optional[str]:
     return None
 
 
+_SURFACE_REFERENCE = re.compile(
+    r"\s+(?P<prep>on|onto|from)\s+(?:(?P<article>the|a|an)\s+)?(?P<target>.+?)[.!?]*$",
+    re.IGNORECASE,
+)
+
+
 def resolve_drop_surface(intent_text, items, actor_pos):
-    """Return a table Thing or a reason the requested placement cannot happen."""
+    """Return a supporting Thing or explain why placement cannot happen."""
     from engine.verb_resolver import detect_transfer_verb
-    from models.thing import CONSUMED
 
     if detect_transfer_verb(intent_text) != "drop":
         return None, None
-    match = re.search(r"\s+(?:on|onto)\s+(?:(the|a|an)\s+)?(.+?)[.!?]*$",
-                      (intent_text or "").strip(), re.IGNORECASE)
-    if not match:
+    match = _SURFACE_REFERENCE.search((intent_text or "").strip())
+    if (not match or match["prep"].casefold() == "from"
+            or match["target"].strip().casefold() in {"floor", "ground"}):
         return None, None
-    article, name = match.groups()
-    name = name.strip().casefold().replace("_", " ")
-    if name in {"floor", "ground"}:
-        return None, None
+    return _resolve_item_surface(match, items, actor_pos, prefer_reachable=True)
 
-    tables = [item for item in (items or {}).values()
-              if getattr(item, "furniture_profile", "") == "table" and item.position is not None
-              and item.holder is None and item.carry.location != CONSUMED]
-    candidates = [table for table in tables if name in {
-        (table.label or "").casefold(), table.id.replace("_", " ").casefold(),
-    }] if name != "table" else tables
+
+def surface_names(surface):
+    """Names for an instance and its generic furniture type."""
+    profile = getattr(surface, "furniture_profile", "").replace("_", " ")
+    names = {(surface.label or "").casefold(), surface.id.replace("_", " ").casefold()}
+    if profile:
+        names.update((profile, profile.rsplit(" ", 1)[-1]))
+    return names - {""}
+
+
+def _resolve_item_surface(match, items, actor_pos, *, prefer_reachable=False):
+    from models.thing import CONSUMED
+
+    article, name = match["article"], match["target"]
+    name = name.strip().casefold().replace("_", " ")
+    candidates = [
+        item for item in (items or {}).values()
+        if SUPPORTS_ITEMS in item.affordances and item.position is not None
+        and item.holder is None and item.carry.location != CONSUMED
+        and name in surface_names(item)
+    ]
     if not candidates:
         return None, f"No available surface matches {name}."
+    if prefer_reachable:
+        reachable = [surface for surface in candidates if item_in_reach(surface, actor_pos)]
+        if reachable:
+            candidates = reachable
     if len(candidates) > 1 and (article or "").casefold() not in {"a", "an"}:
-        labels = ", ".join(table.label or table.id for table in candidates)
+        labels = ", ".join(surface.label or surface.id for surface in candidates)
         return None, f"Ambiguous: Please be more explicit ({labels})"
 
-    def distance(table):
-        return math.hypot(table.position.x - actor_pos[0], table.position.y - actor_pos[1])
+    def distance(surface):
+        return math.hypot(surface.position.x - actor_pos[0], surface.position.y - actor_pos[1])
 
-    table = min(candidates, key=lambda target: (distance(target), target.id))
-    if distance(table) > 5:
-        return None, f"{table.label or table.id} is out of reach."
-    return table, None
+    return min(candidates, key=lambda target: (distance(target), target.id)), None
 
 
-def place_on_table(thing, table) -> None:
+def item_in_reach(item, actor_pos):
+    return math.hypot(item.position.x - actor_pos[0], item.position.y - actor_pos[1]) <= 5
+
+
+def _surface_position(surface):
     from models.space_time import Position
 
-    # Item z is relative to the floor. Tables use a typical 30-inch top.
-    pos = table.position
-    thing.position = Position(pos.x, pos.y, pos.z + 2.5)
-    thing.zone = table.zone
+    pos = surface.position
+    return Position(pos.x, pos.y, pos.z + surface.surface_height_ft)
+
+
+def place_on_surface(thing, surface) -> None:
+    thing.position = _surface_position(surface)
+    thing.zone = surface.zone
+
+
+def split_surface_pickup_then_move(intent_text, items):
+    """Expose the parsed clauses to the session's existing action handlers."""
+    text = intent_text or ""
+    if not {"and", "then"}.intersection(text.casefold().split()):
+        return text, None
+    from engine.latn_integration import build_context
+    from engine.latn_resolver import split_surface_pickup_then_move as parse_clauses
+
+    lexicon, adapter = build_context(items, {}, "")
+    return parse_clauses(text, lexicon=lexicon, adapter=adapter)
+
+
+def resolve_surface_pickup(intent_text, items, actor_pos):
+    """Ground a pickup to Things actually placed on the named surface."""
+    from engine.verb_resolver import _match_item, detect_transfer_verb
+    from models.thing import CONSUMED
+
+    text = split_surface_pickup_then_move(intent_text, items)[0].strip()
+    if detect_transfer_verb(text) != "take":
+        return None, None
+    match = _SURFACE_REFERENCE.search(text)
+    if not match:
+        return None, None
+    name = match["target"].strip().casefold().replace("_", " ")
+    if name in {"floor", "ground"}:
+        return None, None
+    generic_name = re.sub(r"\s+\d+$", "", name)
+    if match["prep"].casefold() == "from" and not any(
+        SUPPORTS_ITEMS in item.affordances and {name, generic_name} & surface_names(item)
+        for item in (items or {}).values()
+    ):
+        # "From" also introduces container and possession references.
+        return None, None
+
+    surface, error = _resolve_item_surface(match, items, actor_pos, prefer_reachable=True)
+    if error:
+        return None, error
+
+    top = _surface_position(surface)
+    candidates = {
+        item.id: item for item in (items or {}).values()
+        if item.pickable and not item.holder and item.carry.location != CONSUMED
+        and item.position == top
+        and (item.zone or "").casefold() == (surface.zone or "").casefold()
+    }
+    item = _match_item(text[:match.start()], candidates, None)
+    if item is None:
+        return None, f"There is no matching item to pick up on {surface.label or surface.id}."
+    return item, None
 
 
 def apply_manipulation(cs, verb: str, thing, *, items, actor_pos, actor_zone: str,
@@ -312,7 +388,7 @@ def apply_manipulation(cs, verb: str, thing, *, items, actor_pos, actor_zone: st
 
         destination = f"on the ground in {(actor_zone or 'this zone').upper()}"
         if drop_surface is not None:
-            place_on_table(items[thing_id], drop_surface)
+            place_on_surface(items[thing_id], drop_surface)
             destination = f"on {drop_surface.label or drop_surface.id}"
         res.log.append(
             f"[ITEM-TRANSFER] {character_id} drops {name} {destination}: "

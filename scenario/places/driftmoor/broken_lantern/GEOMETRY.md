@@ -25,7 +25,6 @@ south entrance.
 | front_door         | 20   | 0    | 4 |
 | hearth             | 31.54    | 21.431   | 4 |
 | stage              | 15.814    | 20.429   | 4 |
-| bar_counter        | 35.223   | 7.546    | 4 |
 | bar_cabinet        | 42.401   | 8.912   | 4 |
 | kitchen_center     | 39.891   | 26.508   | 4 |
 | kitchen_stove      | 40.539 | 32.414 | 4 |
@@ -100,3 +99,4 @@ south entrance.
 | bar_stool_1 | 32.087   | 10.724 | Bar stool 1  | furniture:bar_stool |
 | bar_stool_2 | 32.017 | 7.163 | Bar stool 2 | furniture:bar_stool |
 | bar_stool_3 | 32.316 | 3.42 | Bar stool 3 | furniture:bar_stool |
+| bar_counter | 35.223 | 7.546 | Bar | furniture:bar_counter |

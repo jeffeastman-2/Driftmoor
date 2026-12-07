@@ -440,3 +440,24 @@ def test_weary_traveler_numbered_room_chooses_its_own_door_from_the_stairs():
             f"I go to room {number}", cfg.scene_geometry,
             (27.5, 5, "STAIR_LANDING"),
         ) == (door.x, door.y, "")
+
+
+def test_weary_traveler_guest_chests_are_containers_with_usable_lids():
+    from engine.manipulation import place_on_surface, resolve_drop_surface
+    from models.thing import CONTAINER, SUPPORTS_ITEMS, Thing
+
+    cfg = configure_from_place_path("places/driftmoor/weary_traveler/upstairs")
+    for room in range(1, 7):
+        iid = f"guest_room_{room}_chest"
+        assert iid not in cfg.scene_geometry.landmarks
+        chest = cfg.items[iid]
+        assert {CONTAINER, SUPPORTS_ITEMS} <= chest.affordances
+        assert chest.zone == f"GUEST_ROOM_{room}"
+        pack = Thing("backpack")
+        surface, error = resolve_drop_surface(
+            f"drop my backpack on Room {room} chest", cfg.items,
+            (chest.position.x, chest.position.y),
+        )
+        assert (surface, error) == (chest, None)
+        place_on_surface(pack, chest)
+        assert pack.position.z == chest.position.z + 1.5

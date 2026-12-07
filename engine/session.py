@@ -4272,9 +4272,9 @@ def _handle_item_transfer(
             carry.hands = 0
         destination = f"in {actor_zone.upper() or 'this zone'}"
         if drop_surface is not None:
-            from engine.manipulation import place_on_table
+            from engine.manipulation import place_on_surface
 
-            place_on_table(item_obj, drop_surface)
+            place_on_surface(item_obj, drop_surface)
             destination = f"on {drop_surface.label or drop_surface.id}"
         flavor = authored_response or f"{actor_handle} sets down the {label}."
         _emit(
@@ -5012,6 +5012,7 @@ def _persist_world_state(
             ],
             "weapon_spec": getattr(item, "weapon_spec", None),
             "furniture_profile": getattr(item, "furniture_profile", ""),
+            "surface_height_ft": getattr(item, "surface_height_ft", 0.0),
             "weapon": asdict(weapon) if is_dataclass(weapon) else None,
             "armor": asdict(armor) if is_dataclass(armor) else None,
             "label": getattr(item, "label", ""),
@@ -6356,6 +6357,7 @@ async def _player_roles_via_transport(
     _dbg(f"[TRANSPORT] sent turn {context.turn} prompt to "
          f"{context.character_id} via {transport}")
 
+    pending_surface_action = None
     while True:
         inbound = await _recv()
         if not inbound:
@@ -6399,6 +6401,44 @@ async def _player_roles_via_transport(
         # Only a question LATN can't answer falls to the DM (annotated); a
         # non-question returns None here and drops to the action resolver below.
         spoken_input = _is_explicit_spoken_utterance(inbound)
+        if not spoken_input:
+            from engine.manipulation import (
+                resolve_drop_surface, resolve_surface_pickup, split_surface_pickup_then_move,
+                surface_names,
+            )
+            from models.thing import SUPPORTS_ITEMS
+
+            if pending_surface_action:
+                label = inbound.rstrip(".!?").strip().casefold().replace("_", " ")
+                if any(
+                    SUPPORTS_ITEMS in item.affordances and label in surface_names(item)
+                    for item in (items or {}).values()
+                ):
+                    pickup_clause, following_move = split_surface_pickup_then_move(pending_surface_action, items)
+                    inbound = re.sub(
+                        r"(\s+(?:on|onto|from)\s+).*$", lambda match: match[1] + label,
+                        pickup_clause, flags=re.IGNORECASE,
+                    )
+                    if following_move:
+                        inbound += f" and {following_move}"
+
+            requested_pos = _intent_from_transport_text(
+                character_id=context.character_id, turn=context.turn, text=inbound,
+            ).movement_target
+            for resolve_surface in (resolve_drop_surface, resolve_surface_pickup):
+                lookup_pos = requested_pos if resolve_surface is resolve_drop_surface else None
+                _, clarification = resolve_surface(
+                    inbound, items, lookup_pos or actor_pos or (0.0, 0.0, ""),
+                )
+                if clarification and clarification.startswith("Ambiguous:"):
+                    break
+            else:
+                clarification = None
+            if clarification:
+                pending_surface_action = inbound
+                await _send(clarification)
+                continue
+
         shop_order = not spoken_input and is_shop_order is not None and is_shop_order(inbound)
         grounded_answer = answer_query(inbound) if answer_query is not None and not shop_order else None
         if grounded_answer is not None:
@@ -7774,9 +7814,17 @@ async def iter_session(
             # order; player_target stays this turn's immediate leg (the first)
             # so every other single-target check below is unaffected, and
             # player_waypoints carries the rest for the per-leg walk below.
-            _explicit_waypoints = _infer_coordinate_waypoints(
-                intent.intent, scene_geometry
+            from engine.manipulation import split_surface_pickup_then_move
+
+            pickup_text, move_after_pickup = split_surface_pickup_then_move(intent.intent, items)
+            move_text, *drop_clause = re.split(
+                r"\s+(?:and(?:\s+then)?|then)\s+(?=(?:i\s+)?(?:drop|put down|set down)\b)",
+                intent.intent or "", maxsplit=1, flags=re.IGNORECASE,
             )
+            placement_text = drop_clause[0] if drop_clause else intent.intent
+            if move_after_pickup:
+                move_text = move_after_pickup
+            _explicit_waypoints = _infer_coordinate_waypoints(move_text, scene_geometry)
             _explicit_coordinate = (
                 _explicit_waypoints[0] if _explicit_waypoints else None
             )
@@ -7837,7 +7885,7 @@ async def iter_session(
                 # Explicit coordinates FIRST: "move to [x,y]" is an exact
                 # destination and should override looser heading/item inference.
                 _dest = _infer_coordinate_destination(
-                    intent.intent,
+                    move_text,
                     scene_geometry,
                 )
                 # Compass next: a bare heading ("move south") is an unambiguous
@@ -7846,7 +7894,7 @@ async def iter_session(
                 # grounding prevents "south" from attaching to an unrelated item.
                 if _dest is None:
                     _dest = _infer_cardinal_destination(
-                        intent.intent,
+                        move_text,
                         current_positions.get(character_id),
                         scene_geometry,
                     )
@@ -7855,13 +7903,13 @@ async def iter_session(
                 if _dest is None:
                     from engine.latn_integration import infer_movement_target
                     _dest = infer_movement_target(
-                        intent.intent, items, characters, _move_zone,
+                        move_text, items, characters, _move_zone,
                         scene_geometry,
                     )
                 # Shallow fallback: zone/landmark named in the text.
                 if _dest is None and scene_geometry is not None:
                     _dest = _infer_movement_destination(
-                        intent.intent,
+                        move_text,
                         scene_geometry,
                         current_positions.get(character_id),
                         visited_zones.get(character_id, set()) if visited_zones else set(),
@@ -7870,7 +7918,7 @@ async def iter_session(
                 # that character's current position (clamped to speed below).
                 if _dest is None:
                     _dest = _infer_character_destination(
-                        intent.intent,
+                        move_text,
                         character_id,
                         characters,
                         current_positions,
@@ -7885,23 +7933,52 @@ async def iter_session(
                         f"text '{intent.intent}'."
                     )
 
-            from engine.manipulation import resolve_drop_surface
+            from engine.manipulation import (
+                item_in_reach, resolve_drop_surface, resolve_surface_pickup,
+            )
 
             drop_surface, drop_denied = resolve_drop_surface(
-                intent.intent, items, current_positions.get(character_id, (0.0, 0.0, "")),
+                placement_text, items, (
+                    player_waypoints[-1] if player_waypoints else _explicit_coordinate
+                ) or current_positions.get(character_id, (0.0, 0.0, "")),
             )
+            pickup_item, pickup_denied = resolve_surface_pickup(
+                pickup_text, items, current_positions.get(character_id, (0.0, 0.0, "")),
+            )
+            if pickup_item is not None:
+                intent.interaction_target = pickup_item.id
+            picked_up_before_move = False
+            if move_after_pickup and pickup_item is not None and adjudication.approved:
+                from engine.verb_resolver import authored_transfer_response
+
+                start = current_positions.get(character_id, (0.0, 0.0, ""))
+                label = pickup_item.label or pickup_item.id
+                if not item_in_reach(pickup_item, start):
+                    pickup_denied = f"{label} is out of reach."
+                else:
+                    _handle_item_transfer(
+                        transfer_verb="take", item_obj=pickup_item, label=label,
+                        character_id=character_id, characters=characters,
+                        active_characters=active_characters, current_positions=current_positions,
+                        intent_text=pickup_text, actor_zone=start[2], turn_num=turn_num,
+                        game_time=game_time, attack_log=attack_log, recent_events=recent_events,
+                        cs=cs, authored_response=authored_transfer_response(pickup_item, "take"),
+                    )
+                    picked_up_before_move = pickup_item.holder == character_id
+                    if not picked_up_before_move:
+                        pickup_denied = f"Could not pick up {label}."
             possession_text = (
-                re.split(r"\s+(?:on|onto)\s+", intent.intent, maxsplit=1, flags=re.IGNORECASE)[0]
-                if drop_surface is not None else intent.intent
+                re.split(r"\s+(?:on|onto)\s+", placement_text, maxsplit=1, flags=re.IGNORECASE)[0]
+                if drop_surface is not None else placement_text
             )
-            if _posture_denied or drop_denied:
+            if _posture_denied or drop_denied or pickup_denied:
                 # An unresolved support must not move the actor or change posture.
                 player_target = None
                 player_waypoints = None
                 intent.movement_target = None
                 adjudication.movement_target = None
                 adjudication.approved = False
-                adjudication.notes = _posture_denied or drop_denied
+                adjudication.notes = _posture_denied or drop_denied or pickup_denied
 
             # The model sometimes describes an interaction in the free-text
             # intent (e.g. "I press the top glyph") but leaves the structured
@@ -7943,6 +8020,8 @@ async def iter_session(
             if (
                 not use_resolver
                 and adjudication.approved
+                and drop_surface is None
+                and not picked_up_before_move
                 and items
                 and intent.interaction_target
             ):
@@ -8329,6 +8408,24 @@ async def iter_session(
                         f"on {post_zone} through turn {party_focus_until_turn}."
                     )
 
+            # Check reach from the position that movement actually reached.
+            if drop_surface is not None and adjudication.approved:
+                drop_pos = current_positions.get(character_id, (0.0, 0.0, ""))
+                drop_surface, drop_denied = resolve_drop_surface(placement_text, items, drop_pos)
+                if drop_surface is not None and not item_in_reach(drop_surface, drop_pos):
+                    drop_denied = f"{drop_surface.label or drop_surface.id} is out of reach."
+                if drop_denied:
+                    adjudication.approved = False
+                    adjudication.notes = drop_denied
+
+            if pickup_item is not None and not picked_up_before_move and adjudication.approved:
+                if not item_in_reach(
+                    pickup_item, current_positions.get(character_id, (0.0, 0.0, "")),
+                ):
+                    pickup_denied = f"{pickup_item.label or pickup_item.id} is out of reach."
+                    adjudication.approved = False
+                    adjudication.notes = pickup_denied
+
             # Step 4: DM-Right narrates what Python actually resolved.
             # resolution_log tells it which attacks hit, missed, or were blocked.
             # perception constrains narration to the acting character's POV.
@@ -8337,7 +8434,7 @@ async def iter_session(
             # into the acting character's narration. The character's own action
             # already reflects what they perceived; perception + action are
             # sufficient for the narrator.
-            _kit_manip_applied = False
+            _kit_manip_applied = picked_up_before_move
 
             # Kit possession verbs (draw / sheathe / drop / wear) on a weapon or
             # armor. The scene take/drop machinery only knows scene Things, so a
@@ -8348,6 +8445,7 @@ async def iter_session(
             if (
                 adjudication.approved
                 and not use_resolver
+                and pickup_item is None
                 and intent.intent
             ):
                 from engine import loadout, manipulation
@@ -8406,6 +8504,7 @@ async def iter_session(
             if (
                 adjudication.approved
                 and not use_resolver
+                and pickup_item is None
                 and not _kit_manip_applied
                 and intent.intent
                 and _handle_coin_transfer(
@@ -8426,6 +8525,7 @@ async def iter_session(
             if (
                 adjudication.approved
                 and not use_resolver
+                and pickup_item is None
                 and not _kit_manip_applied
                 and intent.intent
                 and _negotiate is not None
@@ -8471,14 +8571,19 @@ async def iter_session(
                 actor_zone = current_positions.get(character_id, ("", "", ""))[2]
                 # Geometry-rendered zones come uppercase; items carry the
                 # canonical-cased zone from CONTENTS.md. Match case-insensitive.
-                resolved = resolve_item_interaction(
-                    intent_text=possession_text or "",
-                    interaction_target=None if drop_surface is not None else intent.interaction_target,
-                    items=items,
-                    characters=characters,
-                    character_zone=actor_zone,
-                    scene_geometry=scene_geometry,
-                )
+                if pickup_item is not None:
+                    from models.thing import Interaction
+
+                    resolved = (pickup_item, Interaction(verb="take"))
+                else:
+                    resolved = resolve_item_interaction(
+                        intent_text=possession_text or "",
+                        interaction_target=None if drop_surface is not None else intent.interaction_target,
+                        items=items,
+                        characters=characters,
+                        character_zone=actor_zone,
+                        scene_geometry=scene_geometry,
+                    )
                 if (
                     transfer_verb is None
                     and resolved is None
@@ -8734,7 +8839,7 @@ async def iter_session(
                         f"{_immediate_venue.replace('_', ' ')} this turn."
                     )
 
-            engine_message = _posture_denied or drop_denied or throw_message
+            engine_message = _posture_denied or drop_denied or pickup_denied or throw_message
             if engine_message:
                 # This is an engine response to the player's command. Send it
                 # through the normal result stream without asking the narrator

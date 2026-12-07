@@ -4129,9 +4129,13 @@ def test_transport_recovers_unpunctuated_id_like_order():
     assert resolve_commerce(intent.intent, {}, {}, "", [stew]) == ("buy", stew)
 
 
-@pytest.mark.parametrize("target, placed", [("the table", False), ("Table 1", True)])
+@pytest.mark.parametrize("target, origin, placed", [
+    ("the table", (12.46, 8.66, "MAIN_ROOM"), False),
+    ("the table", (12.446, 6.455, "MAIN_ROOM"), True),
+    ("Table 1", (12.446, 6.455, "MAIN_ROOM"), True),
+])
 @pytest.mark.parametrize("in_kit", [True, False])
-def test_drop_backpack_resolves_table_before_releasing_it(aeliana_session, target, placed, in_kit):
+def test_drop_backpack_resolves_table_before_releasing_it(aeliana_session, target, origin, placed, in_kit):
     from engine.md_loader import configure_from_place_path
     from models.thing import HOLDABLE, Thing
 
@@ -4153,7 +4157,7 @@ def test_drop_backpack_resolves_table_before_releasing_it(aeliana_session, targe
         {"aeliana": aeliana_session},
         {"aeliana": RoleSet(player_left=PlayerLeft(call_llm=drop))},
         num_turns=1, scene_geometry=cfg.scene_geometry, items=cfg.items,
-        initial_positions={"aeliana": (table.x, table.y + 1, "MAIN_ROOM")},
+        initial_positions={"aeliana": origin},
     ))
     turn = result.turns[0].character_results[0]
     if placed:
@@ -4165,8 +4169,142 @@ def test_drop_backpack_resolves_table_before_releasing_it(aeliana_session, targe
     else:
         assert not turn.adjudication.approved
         assert turn.narration.prose == (
-            "Ambiguous: Please be more explicit (Table 1, Table 2, Table 3, Table 4)"
+            "Ambiguous: Please be more explicit (Table 1, Table 3)"
         )
         assert backpack.holder == "aeliana"
         assert (backpack in aeliana_session.pack) == in_kit
         assert backpack.id in aeliana_session.character.inventory
+
+
+@pytest.mark.parametrize("target", ["table 2", "the table"])
+def test_move_then_drop_checks_table_reach_at_arrival(aeliana_session, target):
+    from engine.md_loader import configure_from_place_path
+    from models.thing import HOLDABLE, Thing
+
+    cfg = configure_from_place_path("places/driftmoor/broken_lantern")
+    cfg.scene_geometry.place_path = ""
+    pack = Thing("backpack", label="Backpack", holder="aeliana", affordances={HOLDABLE})
+    aeliana_session.pack = [pack]
+
+    async def move_and_drop(_system, _user):
+        return (
+            f"**INTENT** — I move to [20,5] and drop my backpack on {target}.\n"
+            "**MOVEMENT** — none\n**TARGET** — backpack"
+        )
+
+    result = asyncio.run(run_session(
+        {"aeliana": aeliana_session},
+        {"aeliana": RoleSet(player_left=PlayerLeft(call_llm=move_and_drop))},
+        num_turns=1, scene_geometry=cfg.scene_geometry, items=cfg.items,
+        initial_positions={"aeliana": (19, 10, "MAIN_ROOM")},
+    ))
+    turn = result.turns[0].character_results[0]
+    assert turn.adjudication.new_position[:2] == (20, 5)
+    table = cfg.items["table_2"].position
+    assert pack.position == Position(table.x, table.y, table.z + 2.5)
+    assert pack.holder is None
+
+
+def test_ambiguous_table_drop_allows_same_turn_reply(aeliana_session, monkeypatch):
+    from engine import web_transport
+    from engine.md_loader import configure_from_place_path
+    from models.thing import HOLDABLE, Thing
+
+    cfg = configure_from_place_path("places/driftmoor/broken_lantern")
+    cfg.scene_geometry.place_path = ""
+    aeliana_session.player_transport = "web"
+    pack = Thing("backpack", label="Backpack", holder="aeliana", affordances={HOLDABLE})
+    aeliana_session.pack = [pack]
+    messages = []
+    inputs = iter(("I drop my backpack on the table", "Table 1"))
+
+    async def send(message):
+        messages.append(message)
+        assert pack.holder == "aeliana"
+
+    async def receive():
+        return next(inputs)
+
+    monkeypatch.setattr(web_transport, "for_character", lambda _id: SimpleNamespace(
+        send=send, receive=receive,
+    ))
+    result = asyncio.run(run_session(
+        {"aeliana": aeliana_session}, {"aeliana": RoleSet()},
+        num_turns=1, scene_geometry=cfg.scene_geometry, items=cfg.items,
+        initial_positions={"aeliana": (12.46, 8.66, "MAIN_ROOM")},
+    ))
+    assert messages == ["Ambiguous: Please be more explicit (Table 1, Table 3)"]
+    assert len(result.turns) == 1
+    assert pack.holder is None
+
+
+@pytest.mark.parametrize("table_number", [4, 2])
+def test_table_pickup_requires_the_item_on_that_table(aeliana_session, table_number):
+    from engine.manipulation import place_on_surface
+    from engine.md_loader import configure_from_place_path
+    from models.thing import HOLDABLE, Thing
+
+    cfg = configure_from_place_path("places/driftmoor/broken_lantern")
+    cfg.scene_geometry.place_path = ""
+    pack = Thing("backpack", label="Backpack", pickable=True, affordances={HOLDABLE})
+    place_on_surface(pack, cfg.items["table_2"])
+    cfg.items[pack.id] = pack
+    start = (20.0, 5.0, "MAIN_ROOM")
+
+    async def pick_up(_system, _user):
+        return (
+            f"**INTENT** — I pick up the backpack on table {table_number}.\n"
+            "**MOVEMENT** — [23.579, 11.803]\n**TARGET** — backpack"
+        )
+
+    acted = []
+    result = asyncio.run(run_session(
+        {"aeliana": aeliana_session},
+        {"aeliana": RoleSet(player_left=PlayerLeft(call_llm=pick_up))},
+        num_turns=1, scene_geometry=cfg.scene_geometry, items=cfg.items,
+        initial_positions={"aeliana": start},
+        on_character_acted=lambda _cid, _turn, positions, _result: acted.append(positions),
+    ))
+    turn = result.turns[0].character_results[0]
+    if table_number == 4:
+        assert turn.narration.prose == "There is no matching item to pick up on Table 4."
+        assert acted[0]["aeliana"] == start
+        assert pack.holder is None
+        assert pack.position.x == cfg.items["table_2"].position.x
+    else:
+        assert pack.holder == "aeliana"
+        assert pack.id in aeliana_session.held_items
+
+
+@pytest.mark.parametrize("command", [
+    "I pick up the dagger on the table and I move to [27,6].",
+    "Pick up the dagger on Table 2 and then walk to [27,6].",
+])
+def test_pick_up_from_table_then_move_keeps_the_two_targets_separate(aeliana_session, command):
+    from engine.manipulation import place_on_surface
+    from engine.md_loader import configure_from_place_path
+    from models.thing import HOLDABLE, Thing
+
+    cfg = configure_from_place_path("places/driftmoor/broken_lantern")
+    cfg.scene_geometry.place_path = ""
+    dagger = Thing("loose_dagger", label="Dagger", pickable=True, affordances={HOLDABLE})
+    place_on_surface(dagger, cfg.items["table_2"])
+    cfg.items[dagger.id] = dagger
+
+    async def pick_up_then_move(_system, _user):
+        return (
+            f"**INTENT** — {command}\n"
+            "**MOVEMENT** — none\n**TARGET** — Table 4"
+        )
+
+    result = asyncio.run(run_session(
+        {"aeliana": aeliana_session},
+        {"aeliana": RoleSet(player_left=PlayerLeft(call_llm=pick_up_then_move))},
+        num_turns=1, scene_geometry=cfg.scene_geometry, items=cfg.items,
+        initial_positions={"aeliana": (20, 5, "MAIN_ROOM")},
+    ))
+    action = result.turns[0].character_results[0]
+    assert action.adjudication.approved
+    assert action.adjudication.new_position[:2] == (27, 6)
+    assert dagger.holder == "aeliana"
+    assert dagger.id in aeliana_session.held_items

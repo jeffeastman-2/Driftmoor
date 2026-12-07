@@ -126,6 +126,7 @@ TOOL = "tool"              # grants a `use` action / check bonus / produces a Th
 READABLE = "readable"      # has a `read` interaction
 CONTAINER = "container"    # can hold other Things
 LIGHT = "light"            # light source (stateful lit/unlit)
+SUPPORTS_ITEMS = "supports_items"  # can hold loose Things on its surface
 SITTABLE = "sittable"      # can support a seated character
 PRESSABLE = "pressable"    # has a `press` interaction
 
@@ -216,6 +217,7 @@ class Thing:
     # the resolved base Weapon, attached by md_loader once the weapon library is
     # available (Optional[object] to avoid importing models.weapon here).
     furniture_profile: str = ""
+    surface_height_ft: float = 0.0
     weapon_spec: Optional[str] = None
     weapon: Optional[object] = None
 

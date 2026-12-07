@@ -372,7 +372,7 @@ def resolve_movement_target(intent_text: str, *, lexicon, adapter) -> Optional[I
     return None
 
 
-def _parse_literal_destination_vps(intent_text: str, *, lexicon, adapter):
+def _parse_predicate_vps(intent_text: str, *, lexicon, adapter):
     """Every predicate VP of every parse of ``intent_text``, LATN-grounded."""
     from engine.latn import (
         LATNLayerExecutor, use_lexicon, use_vp_policy, PermissiveVPPolicy,
@@ -384,6 +384,44 @@ def _parse_literal_destination_vps(intent_text: str, *, lexicon, adapter):
         result = executor.execute_layer5(intent_text or "")
     for sp in (getattr(result, "sentence_phrases", None) or []):
         yield from _predicate_vps(sp)
+
+
+def split_surface_pickup_then_move(intent_text, *, lexicon, adapter):
+    """Find a take–move sequence using LATN conjunctions and clause parses."""
+    from engine.latn import LATNLayerExecutor, use_lexicon
+
+    with use_lexicon(lexicon):
+        atoms = LATNLayerExecutor(adapter).execute_layer1(intent_text)
+    if not atoms.hypotheses:
+        return intent_text, None
+
+    tokens = atoms.hypotheses[0].tokens
+    for index, token in enumerate(tokens):
+        word = token.word.casefold()
+        if not (word == "then" or (word == "and" and token.isa("conj"))):
+            continue
+        remainder = tokens[index + 1:]
+        if remainder and remainder[0].word.casefold() == "then":
+            remainder = remainder[1:]
+        if not any(_vec_isa(tok, *_MOVEMENT_VERBS) for tok in remainder):
+            continue
+        pickup = " ".join(tok.word for tok in tokens[:index])
+        movement = " ".join(tok.word for tok in remainder)
+        if not any(
+            _vp_isa(vp, "take") and any(
+                (pp.preposition or "").casefold() in {"on", "onto", "from"}
+                for phrase in (vp, vp.noun_phrase)
+                for pp in (getattr(phrase, "prepositions", None) or ())
+            )
+            for vp in _parse_predicate_vps(pickup, lexicon=lexicon, adapter=adapter)
+        ):
+            continue
+        if any(
+            _vp_isa(vp, *_MOVEMENT_VERBS)
+            for vp in _parse_predicate_vps(movement, lexicon=lexicon, adapter=adapter)
+        ):
+            return pickup, movement
+    return intent_text, None
 
 
 def _destination_vectors(vp) -> Optional[List[Tuple[float, float, float]]]:
@@ -417,7 +455,7 @@ def resolve_movement_waypoints(
     destinations (no fixed verb) use :func:`resolve_literal_destination`
     instead.
     """
-    for vp in _parse_literal_destination_vps(intent_text, lexicon=lexicon, adapter=adapter):
+    for vp in _parse_predicate_vps(intent_text, lexicon=lexicon, adapter=adapter):
         if not _vp_isa(vp, *_MOVEMENT_VERBS):
             continue
         vectors = _destination_vectors(vp)
@@ -436,7 +474,7 @@ def resolve_literal_destination(
     ``_MOVEMENT_VERBS`` is for ordinary movement. Only the first point of a
     comma-joined run is used — teleport lands on one point, not a route.
     """
-    for vp in _parse_literal_destination_vps(intent_text, lexicon=lexicon, adapter=adapter):
+    for vp in _parse_predicate_vps(intent_text, lexicon=lexicon, adapter=adapter):
         vectors = _destination_vectors(vp)
         if vectors:
             return vectors[0]

@@ -426,3 +426,36 @@ def test_classify_wear_for_pack_like_scene_item_without_wearable_tag():
     derive_affordances(pack)  # holdable only
 
     assert manipulation.classify_verb("wear the backpack", pack) == "wear"
+
+
+def test_surface_affordance_allows_placement_and_pickup_without_furniture_profile():
+    from engine.manipulation import place_on_surface, resolve_drop_surface, resolve_surface_pickup
+    from models.space_time import Position
+    from models.thing import SUPPORTS_ITEMS, Thing
+
+    platform = Thing("platform", label="Platform", position=Position(5, 7), zone="ROOM",
+                     surface_height_ft=3.0, affordances={SUPPORTS_ITEMS})
+    pack = Thing("backpack", label="Backpack", pickable=True)
+    items = {thing.id: thing for thing in (platform, pack)}
+    surface, error = resolve_drop_surface("drop the backpack on the platform", items, (5, 7))
+    assert (surface, error) == (platform, None)
+    place_on_surface(pack, surface)
+    assert pack.position == Position(5, 7, 3.0)
+    assert resolve_surface_pickup(
+        "pick up the backpack from the platform", items, (5, 7),
+    ) == (pack, None)
+
+
+def test_broken_lantern_stools_and_bar_support_items():
+    from engine.manipulation import resolve_drop_surface
+    from engine.md_loader import configure_from_place_path
+
+    cfg = configure_from_place_path("places/driftmoor/broken_lantern")
+    for label, item_id, height in (
+        ("Bar Stool 2", "bar_stool_2", 2.5),
+        ("the bar", "bar_counter", 3.5),
+    ):
+        surface, error = resolve_drop_surface(f"drop the backpack on {label}", cfg.items, (32, 10))
+        assert error is None
+        assert surface is cfg.items[item_id]
+        assert surface.surface_height_ft == height

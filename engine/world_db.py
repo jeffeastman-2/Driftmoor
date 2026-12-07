@@ -1467,7 +1467,12 @@ def restore_place_state(
             item.state = state.get("state") or getattr(item, "state", {}) or {}
             definition = state.get("definition") or {}
             if getattr(item, "furniture_profile", "") and "affordances" in definition:
-                item.affordances = set(definition["affordances"])
+                from models.thing import SUPPORTS_ITEMS
+
+                saved = set(definition["affordances"])
+                if "surface_height_ft" not in definition and SUPPORTS_ITEMS in item.affordances:
+                    saved.add(SUPPORTS_ITEMS)
+                item.affordances = saved
             if state.get("discovered_by") is not None:
                 item.discovered_by = set(state["discovered_by"])
             carry = state.get("carry_state")

@@ -869,7 +869,7 @@ def merge_item_geometry(items, geometry_path, scene_geometry, contents_name="con
         for iid, profile in furniture_rows.items():
             if profile not in catalog:
                 raise ValueError(f"Unknown furniture profile {profile!r} for {iid!r}")
-            name, size, weight, anchored, affordances, weapon = catalog[profile]
+            name, size, weight, anchored, affordances, weapon, *surface = catalog[profile]
             item = items.setdefault(iid, Item(id=iid, description=name))
             item.size_ft = item.size_ft or float(size)
             item.weight_lb = item.weight_lb or float(weight)
@@ -877,6 +877,14 @@ def merge_item_geometry(items, geometry_path, scene_geometry, contents_name="con
             item.affordances.update(affordances.split(", "))
             item.weapon_spec = item.weapon_spec or (weapon if weapon != "-" else None)
             item.furniture_profile = profile
+            if surface and surface[0] != "-":
+                item.surface_height_ft = float(surface[0])
+            elif not surface and profile == "table":
+                # Existing snapshots used an implicit 30-inch table surface.
+                from models.thing import SUPPORTS_ITEMS
+
+                item.affordances.add(SUPPORTS_ITEMS)
+                item.surface_height_ft = 2.5
 
     contents_only = set(items) - set(geom_items)
     geometry_only = set(geom_items) - set(items)

@@ -23,20 +23,14 @@ three to a side; the stair arrives at the southeast landing.
 | stair_landing     | 27.5 | 5    | 0 |
 | upstairs_hall     | 16   | 5    | 4 |
 | linen_cupboard    | 3    | 5    | 4 |
-| guest_room_1_chest | 2.5 | 13 | 4 |
 | guest_room_1_basin | 8.2 | 13 | 4 |
-| guest_room_2_chest | 13.5 | 13 | 4 |
 | guest_room_2_basin | 19.2 | 13 | 4 |
-| guest_room_3_chest | 24.5 | 13 | 4 |
 | guest_room_3_basin | 30.2 | 13 | 4 |
 | guest_room_1_door  | 5    | 10   | 4 |
 | guest_room_2_door  | 16   | 10   | 4 |
 | guest_room_3_door  | 27   | 10   | 4 |
-| guest_room_4_chest | 2.5 | -3 | 4 |
 | guest_room_4_basin | 8.2 | -3 | 4 |
-| guest_room_5_chest | 13.5 | -3 | 4 |
 | guest_room_5_basin | 19.2 | -3 | 4 |
-| guest_room_6_chest | 24.5 | -3 | 4 |
 | guest_room_6_basin | 30.2 | -3 | 4 |
 | guest_room_4_door  | 5    | 0    | 4 |
 | guest_room_5_door  | 16   | 0    | 4 |
@@ -107,3 +101,9 @@ three to a side; the stair arrives at the southeast landing.
 | guest_room_4_bed | 5 | -9 |  | Guest room 4 bed | furniture:bed |
 | guest_room_5_bed | 16 | -9 |  | Guest room 5 bed | furniture:bed |
 | guest_room_6_bed | 27.5 | -9 |  | Guest room 6 bed | furniture:bed |
+| guest_room_1_chest | 2.5 | 13 |  | Room 1 chest | furniture:guest_room_chest |
+| guest_room_2_chest | 13.5 | 13 |  | Room 2 chest | furniture:guest_room_chest |
+| guest_room_3_chest | 24.5 | 13 |  | Room 3 chest | furniture:guest_room_chest |
+| guest_room_4_chest | 2.5 | -3 |  | Room 4 chest | furniture:guest_room_chest |
+| guest_room_5_chest | 13.5 | -3 |  | Room 5 chest | furniture:guest_room_chest |
+| guest_room_6_chest | 24.5 | -3 |  | Room 6 chest | furniture:guest_room_chest |

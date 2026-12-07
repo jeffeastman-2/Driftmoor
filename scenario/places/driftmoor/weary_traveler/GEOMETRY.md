@@ -24,7 +24,6 @@ Greaves runs the house from behind the counter.
 | front_door      | 16 | 0  | 4 |
 | common_room_rug | 13.12 | 11.678 | 0 |
 | hearth          | 12.55  | 22.12  | 4 |
-| bar_counter     | 25.864 | 5.356  | 4 |
 | stair_foot      | 27.5 | 18  | 0 |
 | storage_shed    | 36.5 | 21 | 4 |
 | kitchen         | 36.5 | 7.542 | 4 |
@@ -74,3 +73,4 @@ boundary stays hand-authored.
 | id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
 | dining_table | 13 | 11.798 |  | Dining table | furniture:table |
+| weary_traveler_bar_counter | 25.864 | 5.356 |  | Bar | furniture:bar_counter |
