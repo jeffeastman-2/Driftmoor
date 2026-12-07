@@ -81,8 +81,8 @@ organized chaos outside.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| display_table_w | 6.615 | 2.527 |  | Display table w | table |
-| display_table_e | 19.209 | 2.597 |  | Display table e | table |
-| appraisal_bench | 12.539 | 15.93 |  | Appraisal bench | bench |
+| display_table_w | 6.615 | 2.527 |  | Display table w | furniture:table |
+| display_table_e | 19.209 | 2.597 |  | Display table e | furniture:table |
+| appraisal_bench | 12.539 | 15.93 |  | Appraisal bench | furniture:bench |

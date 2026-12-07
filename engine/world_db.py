@@ -1487,6 +1487,12 @@ def restore_place_state(
             # will be grafted into the scene later by the session runner.
             if cs is not None:
                 char = cs.character
+                condition = getattr(cs, "condition", None)
+                if condition is not None:
+                    if isinstance(state.get("condition_extensions"), dict):
+                        condition.extensions = dict(state["condition_extensions"])
+                    if isinstance(state.get("need_damage_minutes"), dict):
+                        condition.need_damage_minutes = dict(state["need_damage_minutes"])
                 if state.get("inventory") is not None:
                     char.inventory = list(state["inventory"])
                 if state.get("current_hp") is not None:

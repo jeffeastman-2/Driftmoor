@@ -72,8 +72,8 @@ need hand-authoring.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| room_1_bed | 6.5 | 6.218 |  | Room 1 bed | bed |
-| room_2_bed | 20.255 | 6.341 |  | Room 2 bed | bed |
-| room_3_bed | 34 | 6.219 |  | Room 3 bed | bed |
+| room_1_bed | 6.5 | 6.218 |  | Room 1 bed | furniture:bed |
+| room_2_bed | 20.255 | 6.341 |  | Room 2 bed | furniture:bed |
+| room_3_bed | 34 | 6.219 |  | Room 3 bed | furniture:bed |

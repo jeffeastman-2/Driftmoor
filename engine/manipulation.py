@@ -16,6 +16,7 @@ possessions that used to be invisible to it — kit Weapons and Armor.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Optional
@@ -217,8 +218,54 @@ def classify_verb(intent_text: str, thing) -> Optional[str]:
     return None
 
 
+def resolve_drop_surface(intent_text, items, actor_pos):
+    """Return a table Thing or a reason the requested placement cannot happen."""
+    from engine.verb_resolver import detect_transfer_verb
+    from models.thing import CONSUMED
+
+    if detect_transfer_verb(intent_text) != "drop":
+        return None, None
+    match = re.search(r"\s+(?:on|onto)\s+(?:(the|a|an)\s+)?(.+?)[.!?]*$",
+                      (intent_text or "").strip(), re.IGNORECASE)
+    if not match:
+        return None, None
+    article, name = match.groups()
+    name = name.strip().casefold().replace("_", " ")
+    if name in {"floor", "ground"}:
+        return None, None
+
+    tables = [item for item in (items or {}).values()
+              if getattr(item, "furniture_profile", "") == "table" and item.position is not None
+              and item.holder is None and item.carry.location != CONSUMED]
+    candidates = [table for table in tables if name in {
+        (table.label or "").casefold(), table.id.replace("_", " ").casefold(),
+    }] if name != "table" else tables
+    if not candidates:
+        return None, f"No available surface matches {name}."
+    if len(candidates) > 1 and (article or "").casefold() not in {"a", "an"}:
+        labels = ", ".join(table.label or table.id for table in candidates)
+        return None, f"Ambiguous: Please be more explicit ({labels})"
+
+    def distance(table):
+        return math.hypot(table.position.x - actor_pos[0], table.position.y - actor_pos[1])
+
+    table = min(candidates, key=lambda target: (distance(target), target.id))
+    if distance(table) > 5:
+        return None, f"{table.label or table.id} is out of reach."
+    return table, None
+
+
+def place_on_table(thing, table) -> None:
+    from models.space_time import Position
+
+    # Item z is relative to the floor. Tables use a typical 30-inch top.
+    pos = table.position
+    thing.position = Position(pos.x, pos.y, pos.z + 2.5)
+    thing.zone = table.zone
+
+
 def apply_manipulation(cs, verb: str, thing, *, items, actor_pos, actor_zone: str,
-                       character_id: str, game_time, turn_num: int) -> ManipulationResult:
+                       character_id: str, game_time, turn_num: int, drop_surface=None) -> ManipulationResult:
     """Apply a canonical manipulation verb to a kit ``thing``, mutating the
     loadout/scene and returning the narration side-effects. Re-materializes
     ``cs.things`` afterwards so its carry-state view stays fresh."""
@@ -251,31 +298,28 @@ def apply_manipulation(cs, verb: str, thing, *, items, actor_pos, actor_zone: st
         if log:
             res.log.append(f"[LOADOUT] {character_id}: " + ", ".join(log))
         res.applied = True
-    elif verb == "drop" and weapon is not None:
-        _drop_weapon_to_ground(cs, weapon, items, actor_pos, actor_zone, character_id)
+    elif verb == "drop":
+        if weapon is not None:
+            _drop_weapon_to_ground(cs, weapon, items, actor_pos, actor_zone, character_id)
+        else:
+            armor = getattr(cs, "armor", None)
+            if armor is not None and getattr(thing, "armor", None) is not None and armor.id == thing_id:
+                cs.armor = None
+                character = getattr(cs, "character", None)
+                if character is not None and getattr(character, "ac", None) is not None:
+                    character.ac = loadout.armor_class(character, cs.armor, cs.pack)
+            _drop_pack_thing_to_ground(cs, thing, items, actor_pos, actor_zone, character_id)
+
+        destination = f"on the ground in {(actor_zone or 'this zone').upper()}"
+        if drop_surface is not None:
+            place_on_table(items[thing_id], drop_surface)
+            destination = f"on {drop_surface.label or drop_surface.id}"
         res.log.append(
-            f"[ITEM-TRANSFER] {character_id} drops {weapon.name} on the ground in "
-            f"{(actor_zone or 'this zone').upper()}: {handle} sets it down. Narrate the drop.")
-        res.events.append((turn_num, f"{ts} | {handle} drops the {weapon.name}."))
-        res.memory.append(f"Turn {turn_num}: you dropped your {weapon.name}.")
-        res.applied = True
-    elif verb == "drop" and getattr(thing, "armor", None) is not None:
-        # Structured armor is represented in cs.things by a derived Thing.
-        # Dropping that Thing must also clear the source-of-truth armor slot;
-        # otherwise it appears on the floor while still being worn.
-        armor = getattr(cs, "armor", None)
-        if armor is not None and getattr(armor, "id", None) == thing_id:
-            cs.armor = None
-            character = getattr(cs, "character", None)
-            if character is not None and getattr(character, "ac", None) is not None:
-                character.ac = loadout.armor_class(character, cs.armor, cs.pack)
-        _drop_pack_thing_to_ground(cs, thing, items, actor_pos, actor_zone, character_id)
-        res.log.append(
-            f"[ITEM-TRANSFER] {character_id} drops {name} on the ground in "
-            f"{(actor_zone or 'this zone').upper()}: {handle} sets it down. Narrate the drop."
+            f"[ITEM-TRANSFER] {character_id} drops {name} {destination}: "
+            f"{handle} sets it down. Narrate the drop."
         )
-        res.events.append((turn_num, f"{ts} | {handle} drops the {name}."))
-        res.memory.append(f"Turn {turn_num}: you dropped your {name}.")
+        res.events.append((turn_num, f"{ts} | {handle} drops the {name} {destination}."))
+        res.memory.append(f"Turn {turn_num}: you dropped your {name} {destination}.")
         res.applied = True
     elif verb == "hold" and weapon is None and thing_id:
         if loadout.hold_item(cs, thing_id):
@@ -297,22 +341,13 @@ def apply_manipulation(cs, verb: str, thing, *, items, actor_pos, actor_zone: st
             res.events.append((turn_num, f"{ts} | {handle} stows {name}."))
             res.memory.append(f"Turn {turn_num}: you put away {name}.")
             res.applied = True
-    elif verb == "drop" and weapon is None:
-        _drop_pack_thing_to_ground(cs, thing, items, actor_pos, actor_zone, character_id)
-        res.log.append(
-            f"[ITEM-TRANSFER] {character_id} drops {name} on the ground in "
-            f"{(actor_zone or 'this zone').upper()}: {handle} sets it down. Narrate the drop."
-        )
-        res.events.append((turn_num, f"{ts} | {handle} drops the {name}."))
-        res.memory.append(f"Turn {turn_num}: you dropped your {name}.")
-        res.applied = True
     elif verb in ("eat", "drink"):
         # Consume a holdable consumable: it leaves play and its effects transfer
         # onto the character (heal / neurochemical nudge / satiety / status),
         # source-agnostic — a potion and a loaf run the same pipe.
         from engine import effects
         from models.thing import CONSUMED
-        notes = effects.apply_thing_effects(cs, thing)
+        notes = effects.apply_thing_effects(cs, thing, consume_verb=verb)
         qty = int(getattr(thing, "quantity", 1) or 1)
         if qty > 1:
             thing.quantity = qty - 1           # deplete one from the stack; the rest remain
@@ -390,6 +425,9 @@ def _drop_weapon_to_ground(cs, weapon, items, actor_pos, actor_zone: str,
     from models.space_time import Position
     loadout.sheathe(cs, weapon)
     cs.weapons = [w for w in (getattr(cs, "weapons", None) or []) if w.id != weapon.id]
+    inventory = getattr(getattr(cs, "character", None), "inventory", None)
+    if inventory is not None and weapon.id in inventory:
+        inventory.remove(weapon.id)
     ax, ay = float(actor_pos[0]), float(actor_pos[1])
     it = (items or {}).get(weapon.id) if items is not None else None
     if it is None:
@@ -421,6 +459,9 @@ def _drop_pack_thing_to_ground(cs, thing, items, actor_pos, actor_zone: str,
     thing_id = getattr(thing, "id", "")
     if thing_id:
         loadout.stow_item(cs, thing_id)
+    inventory = getattr(getattr(cs, "character", None), "inventory", None)
+    if inventory is not None and thing_id in inventory:
+        inventory.remove(thing_id)
     cs.pack = [p for p in (getattr(cs, "pack", None) or []) if p is not thing]
     ax, ay = float(actor_pos[0]), float(actor_pos[1])
     thing.holder = None

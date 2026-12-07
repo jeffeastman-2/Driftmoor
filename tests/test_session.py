@@ -192,7 +192,7 @@ class TestBuildContext:
             visited_zones={next(iter(cfg.characters), "aeliana"): {"SHOP"}},
         )
         poi = ctx.scene_context
-        assert "barber_chair_3.25" in cfg.items
+        assert "barber_chair_1" in cfg.items
         for landmark in (
             "mirror",
             "tonic_shelf", "striped_pole",
@@ -3924,3 +3924,249 @@ class TestIntentDetectorsUseLATN:
         assert _is_search_like_intent("search the room")
         assert _is_search_like_intent("look around")
         assert not _is_search_like_intent("attack the beast")
+
+
+def test_ambiguous_seat_publishes_the_engine_question(aeliana_session):
+    from engine.md_loader import configure_from_place_path
+
+    cfg = configure_from_place_path("places/driftmoor/rusty_razor")
+    cfg.scene_geometry.place_path = ""
+
+    async def sit(_system, _user):
+        return "**INTENT** — I sit in the chair.\n**MOVEMENT** — none\n**TARGET** — chair"
+
+    async def silent_narrator(_system, _user):
+        return ""
+
+    acted = []
+    asyncio.run(run_session(
+        {"aeliana": aeliana_session},
+        {"aeliana": RoleSet(
+            player_left=PlayerLeft(call_llm=sit),
+            dm_right=DMRight(call_llm=silent_narrator),
+        )},
+        num_turns=1,
+        scene_geometry=cfg.scene_geometry,
+        items=cfg.items,
+        initial_positions={"aeliana": (8.0, 6.5, "SHOP")},
+        on_character_acted=lambda *_args: acted.append(_args),
+    ))
+    assert len(acted) == 1
+    _, _, positions, result = acted[0]
+    assert result.narration.prose == (
+        "Ambiguous: Please be more explicit (Barber Chair 1, Barber Chair 2)"
+    )
+    assert positions["aeliana"] == (8.0, 6.5, "SHOP")
+    assert aeliana_session.posture == "standing"
+
+
+@pytest.mark.parametrize("distance, target_ac, expected", [
+    (12, 1, "hits"),
+    (12, 99, "misses"),
+    (61, 1, "out of throwing range"),
+])
+def test_throwing_held_stool_at_named_character(
+    aeliana_session, fennel_session, distance, target_ac, expected,
+):
+    from engine.loadout import draw, register_held_weapon
+    from engine.md_loader import configure_from_place_path
+
+    stool = configure_from_place_path("places/driftmoor/broken_lantern").items["bar_stool_2"]
+    stool.holder = "aeliana"
+    aeliana_session.character.inventory.append(stool.id)
+    aeliana_session.character.hands = 2
+    assert draw(aeliana_session, register_held_weapon(aeliana_session, stool))
+    fennel_session.character.name = "Bran"
+    fennel_session.character.ac = target_ac
+    initial_hp = fennel_session.character.current_hp
+
+    async def throw(_system, _user):
+        return "**INTENT** — I throw the bar stool at Bran.\n**MOVEMENT** — none\n**TARGET** — Marda"
+
+    acted = {}
+
+    def capture(cid, _turn, positions, result):
+        acted[cid] = (positions.copy(), result)
+
+    asyncio.run(run_session(
+        {"aeliana": aeliana_session, "fennel": fennel_session},
+        {"aeliana": RoleSet(player_left=PlayerLeft(call_llm=throw)),
+         "fennel": RoleSet()},
+        num_turns=1, items={stool.id: stool},
+        initial_positions={"aeliana": (0.0, 0.0, "ROOM"), "fennel": (distance, 0.0, "ROOM")},
+        on_character_acted=capture, rng=random.Random(42),
+    ))
+    positions, result = acted["aeliana"]
+    assert positions["aeliana"] == (0.0, 0.0, "ROOM")
+    assert expected in result.narration.prose
+    if distance <= 60:
+        assert "at Bran" in result.narration.prose
+        assert stool.holder is None
+        assert stool.position == Position(distance, 0)
+        assert stool.id not in aeliana_session.wielded
+        assert stool.id not in aeliana_session.character.inventory
+        assert (fennel_session.character.current_hp < initial_hp) == (expected == "hits")
+    else:
+        assert stool.holder == "aeliana"
+        assert stool.id in aeliana_session.wielded
+        assert fennel_session.character.current_hp == initial_hp
+
+
+@pytest.mark.parametrize("owner_id", ["aeliana", "fennel"])
+def test_only_scene_owner_can_transition_through_meeting_room_gateway(
+    aeliana_session, fennel_session, tmp_path, monkeypatch, owner_id,
+):
+    from engine.md_loader import configure_from_place_path
+
+    monkeypatch.setenv("DRIFTMOOR_WORLD_DB", str(tmp_path / "world.sqlite3"))
+    cfg = configure_from_place_path("places/driftmoor/broken_lantern")
+    characters = {"aeliana": aeliana_session, "fennel": fennel_session}
+    transitions = []
+    result = asyncio.run(run_session(
+        characters, {"aeliana": RoleSet(), "fennel": RoleSet()},
+        num_turns=1, scene_geometry=cfg.scene_geometry, items=cfg.items,
+        initial_positions={
+            "aeliana": (32.087, 10.724, "MAIN_ROOM"),
+            "fennel": (8.0, 26.0, "MEETING_ROOM"),
+        },
+        scene_owner_id=owner_id,
+        character_pronouns={"fennel": "she/her"},
+        on_scene_transition=lambda *args: transitions.append(args),
+    ))
+    if owner_id == "fennel":
+        assert len(transitions) == 1
+        assert transitions[0][1].scene_geometry.place_path.endswith("/meeting_room")
+        assert transitions[0][1].character_pronouns["fennel"] == "she/her"
+    else:
+        assert transitions == []
+        assert set(characters) == {"aeliana", "fennel"}
+        assert {cr.character_id for cr in result.turns[0].character_results} == set(characters)
+
+
+def test_polite_ale_request_reaches_web_shop_confirmation(aeliana_session, monkeypatch):
+    from engine import web_transport
+    from engine.md_loader import configure_from_place_path
+
+    cfg = configure_from_place_path("places/driftmoor/broken_lantern")
+    cfg.scene_geometry.place_path = ""
+    aeliana_session.player_transport = "web"
+    aeliana_session.character.purse_cp = 100
+    messages = []
+    inputs = iter(("May I have some ale?", "yes"))
+
+    async def send(message):
+        messages.append(message)
+        assert aeliana_session.character.purse_cp == 100
+
+    async def receive():
+        return next(inputs)
+
+    monkeypatch.setattr(web_transport, "for_character", lambda _id: SimpleNamespace(
+        send=send, receive=receive,
+    ))
+    asyncio.run(run_session(
+        {"aeliana": aeliana_session, "tess": cfg.characters["tess"]},
+        {"aeliana": RoleSet(), "tess": RoleSet()},
+        num_turns=1, scene_geometry=cfg.scene_geometry, items=cfg.items,
+        initial_positions={"aeliana": (32, 10, "MAIN_ROOM"), "tess": (38, 10, "BAR")},
+    ))
+
+    assert len(messages) == 1
+    assert "4 cp for the Driftmoor Ale" in messages[0]
+    assert aeliana_session.character.purse_cp == 96
+    assert any(item.name == "Driftmoor Ale" for item in aeliana_session.pack)
+
+
+def test_needs_damage_and_fractional_progress_survive_resume(
+    aeliana_session, tmp_path, monkeypatch,
+):
+    from engine.world_db import restore_place_state
+    from engine.md_loader import configure_from_place_path
+
+    monkeypatch.setenv("DRIFTMOOR_WORLD_DB", str(tmp_path / "world.sqlite3"))
+    place = "places/driftmoor/broken_lantern"
+    cfg = configure_from_place_path(place)
+    characters = {"aeliana": aeliana_session}
+    roles = {"aeliana": RoleSet()}
+    position = {"aeliana": (32, 10, "MAIN_ROOM")}
+    aeliana_session.condition.extensions["thirst"] = 1.0
+    aeliana_session.character.current_hp = 1
+    clock = GameTime(15, 0, 1, "spring", 30, 0)
+
+    def play(turn):
+        return asyncio.run(run_session(
+            characters, roles, num_turns=1, scene_geometry=cfg.scene_geometry,
+            game_time=clock, initial_positions=position,
+            checkpoint_dir=tmp_path / "checkpoints", start_turn=turn,
+        ))
+
+    play(1)
+    assert aeliana_session.character.current_hp == 1
+    assert aeliana_session.condition.need_damage_minutes["thirst"] == 30
+    aeliana_session.condition.extensions.clear()
+    aeliana_session.condition.need_damage_minutes.clear()
+    restore_place_state(place, characters=characters)
+    assert aeliana_session.condition.extensions["thirst"] == 1
+    assert aeliana_session.condition.need_damage_minutes["thirst"] == 30
+    aeliana_session.condition.need_damage_minutes.clear()
+    load_resume_state(tmp_path / "checkpoints", characters)
+    assert aeliana_session.condition.need_damage_minutes["thirst"] == 30
+
+    play(2)
+    assert aeliana_session.character.current_hp == 0
+    assert not play(3).turns
+
+
+def test_transport_recovers_unpunctuated_id_like_order():
+    from engine.session import _intent_from_transport_text
+    from engine.latn_integration import resolve_commerce
+    from models.shop_catalog import CatalogEntry
+
+    intent = _intent_from_transport_text(
+        character_id="gilthaness", turn=1, text="id like some lamb stew",
+    )
+    stew = CatalogEntry("stew", "Lamb Stew with bread", 20, 20, "mundane", 0, "martha")
+    assert resolve_commerce(intent.intent, {}, {}, "", [stew]) == ("buy", stew)
+
+
+@pytest.mark.parametrize("target, placed", [("the table", False), ("Table 1", True)])
+@pytest.mark.parametrize("in_kit", [True, False])
+def test_drop_backpack_resolves_table_before_releasing_it(aeliana_session, target, placed, in_kit):
+    from engine.md_loader import configure_from_place_path
+    from models.thing import HOLDABLE, Thing
+
+    cfg = configure_from_place_path("places/driftmoor/broken_lantern")
+    cfg.scene_geometry.place_path = ""
+    backpack = Thing(id="backpack", label="Backpack", holder="aeliana",
+                     pickable=True, affordances={HOLDABLE}, zone="MAIN_ROOM")
+    if in_kit:
+        aeliana_session.pack = [backpack]
+    else:
+        cfg.items[backpack.id] = backpack
+    aeliana_session.character.inventory = [backpack.id]
+    table = cfg.items["table_1"].position
+
+    async def drop(_system, _user):
+        return f"**INTENT** — I drop my backpack on {target}.\n**MOVEMENT** — none\n**TARGET** — Table 1"
+
+    result = asyncio.run(run_session(
+        {"aeliana": aeliana_session},
+        {"aeliana": RoleSet(player_left=PlayerLeft(call_llm=drop))},
+        num_turns=1, scene_geometry=cfg.scene_geometry, items=cfg.items,
+        initial_positions={"aeliana": (table.x, table.y + 1, "MAIN_ROOM")},
+    ))
+    turn = result.turns[0].character_results[0]
+    if placed:
+        assert turn.adjudication.approved
+        assert cfg.items[backpack.id] is backpack
+        assert backpack.holder is None
+        assert backpack.position == Position(table.x, table.y, table.z + 2.5)
+        assert backpack.id not in aeliana_session.character.inventory
+    else:
+        assert not turn.adjudication.approved
+        assert turn.narration.prose == (
+            "Ambiguous: Please be more explicit (Table 1, Table 2, Table 3, Table 4)"
+        )
+        assert backpack.holder == "aeliana"
+        assert (backpack in aeliana_session.pack) == in_kit
+        assert backpack.id in aeliana_session.character.inventory

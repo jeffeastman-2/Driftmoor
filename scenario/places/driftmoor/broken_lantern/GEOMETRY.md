@@ -78,25 +78,25 @@ south entrance.
 
 ## Items
 
-| id                  | x    | y    | label                  | furniture |
+| id                  | x    | y    | label                  | Thing |
 |---------------------|------|------|------------------------| --- |
 | broken_lantern_sign | 20   | -1.5 | Broken lantern sign    |  |
-| bar_stool           | 32.087   | 10.724    | Bar stool              | bar_stool |
 | service_bell        | 34.526   | 8.17    | Service bell           |  |
 | room_key_ring       | 42.037   | 10.103    | Room key ring          |  |
 | ale_tankards        | 35.451   | 2.64    | Ale tankards           |  |
 | tip_bowl            | 11.28    | 18.141   | Tip bowl               |  |
 | lute_case           | 18.987    | 21.782   | Lute case              |  |
 | dice_cup            | 12.996   | 5.682    | Dice cup               |  |
-| kitchen_knife       | 39.737   | 26.349   | Kitchen knife          |  |
+| kitchen_knife       | 39.737   | 26.349   | Kitchen knife          | weapon:belt_knife |
 | stew_pot            | 41.181   | 32.716   | Stew pot               |  |
 | coal_scuttle        | 37.31   | 32.715   | Coal scuttle           |  |
-| table_1 | 12.446 | 5.455 | Table 1 | table |
-| table_2 | 23.571 | 5.544 | Table 2 | table |
-| table_3 | 12.473 | 11.872 | Table 3 | table |
-| table_4 | 23.579 | 11.803 | Table 4 | table |
-| booth_1 | 2.304 | 3.708 | Booth 1 | booth |
-| booth_2 | 2.304 | 9.07 | Booth 2 | booth |
-| booth_3 | 2.304 | 14.432 | Booth 3 | booth |
-| bar_stool_2 | 32.017 | 7.163 | Bar stool 2 | bar_stool |
-| bar_stool_3 | 32.316 | 3.42 | Bar stool 3 | bar_stool |
+| table_1 | 12.446 | 5.455 | Table 1 | furniture:table |
+| table_2 | 23.571 | 5.544 | Table 2 | furniture:table |
+| table_3 | 12.473 | 11.872 | Table 3 | furniture:table |
+| table_4 | 23.579 | 11.803 | Table 4 | furniture:table |
+| booth_1 | 2.304 | 3.708 | Booth 1 | furniture:booth |
+| booth_2 | 2.304 | 9.07 | Booth 2 | furniture:booth |
+| booth_3 | 2.304 | 14.432 | Booth 3 | furniture:booth |
+| bar_stool_1 | 32.087   | 10.724 | Bar stool 1  | furniture:bar_stool |
+| bar_stool_2 | 32.017 | 7.163 | Bar stool 2 | furniture:bar_stool |
+| bar_stool_3 | 32.316 | 3.42 | Bar stool 3 | furniture:bar_stool |

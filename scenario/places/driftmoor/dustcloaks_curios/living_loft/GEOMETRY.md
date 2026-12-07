@@ -48,6 +48,6 @@ the southeast corner.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| dustcloaks_narrow_bed | 3.942 | 5.779 |  | Narrow bed | bed |
+| dustcloaks_narrow_bed | 3.942 | 5.779 |  | Narrow bed | furniture:bed |

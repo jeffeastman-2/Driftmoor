@@ -132,6 +132,8 @@ class CharacterCondition:
     extensions: dict[str, float] = field(default_factory=dict)
     turn: int = 0
     situation: str = ""
+    need_hours_to_max: dict[str, float] = field(default_factory=dict)
+    need_damage_minutes: dict[str, float] = field(default_factory=dict)
 
     def delta(self, dimension: str) -> float:
         """Return current value minus baseline for a dimension."""
@@ -193,6 +195,9 @@ def render_condition(cc: CharacterCondition) -> str:
                 rel = "below baseline" if diff > -0.20 else "well below baseline"
             annotation = f"{rel} — {annotation}" if annotation else rel
         lines.append(f"  {dim + ':':<20s} {value:.2f}  ({annotation})")
+    for need in ("hunger", "thirst"):
+        if need in cc.extensions:
+            lines.append(f"  {need + ':':<20s} {cc.extensions[need]:.0%} (need)")
     return "\n".join(lines)
 
 
@@ -212,6 +217,9 @@ def render_condition_numeric(cc: CharacterCondition) -> str:
     for dim in DIMENSIONS:
         value = getattr(cc.state, dim)
         lines.append(f"  {dim + ':':<20s} {value:.2f}")
+    for need in ("hunger", "thirst"):
+        if need in cc.extensions:
+            lines.append(f"  {need + ':':<20s} {cc.extensions[need]:.2f}")
     return "\n".join(lines)
 
 

@@ -600,8 +600,8 @@ def load_zone_puzzles(zones_dir: Path) -> dict[str, PuzzleSpec]:
 def _parse_geometry_items_table(geometry_text: str) -> dict[str, dict]:
     """Parse the ``## Items`` table out of a GEOMETRY.md.
 
-    Rows contain coordinates, a label, and an optional furniture profile.
-    Header-driven so columns are read by NAME (id/x/y/z/label/furniture) — the optional
+    Rows contain coordinates, a label, and an optional Thing profile.
+    Header-driven so columns are read by NAME (id/x/y/z/label/thing) — the optional
     ``z`` column (height above the zone floor, blank = 0.0) can be present or
     absent and in any order. Empty cells are preserved positionally so a blank
     z doesn't shift the label. Defined here (rather than in geometry_loader) so
@@ -653,7 +653,7 @@ def _parse_geometry_items_table(geometry_text: str) -> dict[str, dict]:
         item_id = _cell("id")
         if item_id:
             rows[item_id] = {"x": x, "y": y, "z": z, "label": _cell("label"),
-                             "furniture": _cell("furniture")}
+                             "thing": _cell("thing") or _cell("furniture")}
     return rows
 
 
@@ -832,12 +832,28 @@ def load_contents_with_geometry(
 
 
 def merge_item_geometry(items, geometry_path, scene_geometry, contents_name="contents"):
-    """Instantiate catalog furniture and place all scene Things by ID."""
+    """Resolve catalog references and place all scene Things by ID."""
     from models.space_time import Position
 
     geom_items = _parse_geometry_items_table(read_authored_text(geometry_path))
-    furniture_rows = {iid: row["furniture"] for iid, row in geom_items.items()
-                      if row["furniture"]}
+    furniture_rows = {}
+    for iid, row in geom_items.items():
+        reference = row["thing"]
+        if not reference:
+            continue
+        kind, separator, profile = reference.partition(":")
+        if not separator:
+            # Pre-Thing geometry used bare furniture profile IDs.
+            kind, profile = "furniture", kind
+        if not profile or kind not in {"furniture", "weapon"}:
+            raise ValueError(f"Invalid Thing profile {reference!r} for {iid!r}")
+        if kind == "furniture":
+            furniture_rows[iid] = profile
+        else:
+            item = items.setdefault(iid, Item(id=iid, description=row["label"]))
+            item.pickable = True
+            item.weapon_spec = item.weapon_spec or profile
+
     if furniture_rows:
         from models.geometry_loader import _parse_table_rows
 

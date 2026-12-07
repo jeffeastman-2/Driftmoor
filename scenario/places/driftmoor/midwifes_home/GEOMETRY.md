@@ -56,7 +56,7 @@ side. Smells of herbs and dried flowers.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| rocking_chair | 10.486 | 7.988 |  | Rocking chair | chair |
-| treatment_cot | 4.816 | 15.895 |  | Treatment cot | cot |
+| rocking_chair | 10.486 | 7.988 |  | Rocking chair | furniture:chair |
+| treatment_cot | 4.816 | 15.895 |  | Treatment cot | furniture:cot |

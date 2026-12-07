@@ -89,7 +89,7 @@ sits behind the counter near the back wall.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| curio_table_w | 7 | 8 |  | Curio table w | table |
-| curio_table_e | 17 | 8 |  | Curio table e | table |
+| curio_table_w | 7 | 8 |  | Curio table w | furniture:table |
+| curio_table_e | 17 | 8 |  | Curio table e | furniture:table |

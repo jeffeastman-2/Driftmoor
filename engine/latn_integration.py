@@ -116,6 +116,46 @@ def resolve_query(intent_text, items, characters, actor_zone, catalog,
         query_text = query_text[1:-1].strip()
     query_text = query_text.rstrip("?!.").strip().lower()
 
+    # The lodging catalog can quote room rates. That inquiry is separate
+    # from handing over an item or assigning a particular guest room.
+    lodging_query = re.sub(r"^(?:hello|hi|hey)[,!.]\s*", "", query_text)
+    if re.fullmatch(
+        r"(?:(?:can|could|may) i (?:get|have|rent)|i['’]?d like) "
+        r"(?:a |an |the )?(?:room|guest room)(?: for the night)?",
+        lodging_query,
+    ):
+        lodgings = [
+            entry for entry in (catalog or ())
+            if entry.is_nightly_lodging and entry.listed_price_cp is not None
+        ]
+        if lodgings:
+            rates = ", ".join(f"{e.name} ({format_coins(e.listed_price_cp)})" for e in lodgings)
+            return f"Lodging rates: {rates}."
+
+    # The SQ parser can lose the complement in "anything to eat". Match
+    # these menu shapes before named-product grounding and filter by affordance.
+    from models.thing import DRINKABLE, EDIBLE
+
+    for noun, verb, affordance in (("food", "eat", EDIBLE), ("drinks?", "drink", DRINKABLE)):
+        if re.fullmatch(
+            rf"(?:do you have (?:any {noun}|(?:anything|something) to {verb})"
+            rf"|what do you have to {verb})(?: here)?",
+            query_text,
+        ):
+            goods = [
+                entry for entry in (catalog or ())
+                if affordance in entry.affordances and entry.listed_price_cp is not None
+                and entry.category != "service" and not entry.is_nightly_lodging
+            ]
+            label = "food" if affordance == EDIBLE else "drinks"
+            if not goods:
+                return (
+                    "No food is listed for sale here." if affordance == EDIBLE
+                    else "No drinks are listed for sale here."
+                )
+            menu = ", ".join(f"{e.name} ({format_coins(e.listed_price_cp)})" for e in goods)
+            return f"{label.capitalize()} available: {menu}."
+
     lexicon, adapter = build_context(
         items or {}, characters or {}, actor_zone or "", scene_geometry,
         catalog=catalog)

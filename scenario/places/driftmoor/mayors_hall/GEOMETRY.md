@@ -83,7 +83,7 @@ Stone construction, iron-banded door.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| great_table | 16.987 | 6.332 |  | Great table | table |
-| living_bed | 31.302 | 27.186 |  | Living bed | bed |
+| great_table | 16.987 | 6.332 |  | Great table | furniture:table |
+| living_bed | 31.302 | 27.186 |  | Living bed | furniture:bed |

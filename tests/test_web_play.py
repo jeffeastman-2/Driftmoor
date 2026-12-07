@@ -98,6 +98,7 @@ def test_web_session_keeps_empty_runtime_item_registry_shared(tmp_path, monkeypa
         "runtime": {"config": cfg, "scene": "driftmoor"},
         "checkpoint_dir": tmp_path,
         "turns": 40,
+        "player": "gilthaness",
     }
     captured = {}
 
@@ -108,6 +109,7 @@ def test_web_session_keeps_empty_runtime_item_registry_shared(tmp_path, monkeypa
     asyncio.run(web_play._session_task(app))
 
     assert captured["items"] is cfg.items
+    assert captured["scene_owner_id"] == "gilthaness"
 
 
 def test_map_visual_save_is_scoped_and_updates_bound_landmark(tmp_path, monkeypatch):
@@ -574,3 +576,55 @@ def test_inventory_surfaces_purse_from_character():
 
     assert web_play._player_inventory(_pcs(100), {})["purse"] == "1 gp"
     assert web_play._player_inventory(_pcs(0), {})["purse"] == ""
+
+
+def test_resume_recovers_last_player_scene_after_npc_takes_over(tmp_path):
+    tavern = "places/driftmoor/broken_lantern"
+    player_turn = {
+        "turn": 1, "scene_place_path": tavern,
+        "current_positions": {"gilthaness": {"x": 32, "y": 10, "zone": "MAIN_ROOM"}},
+    }
+    npc_turn = {
+        "turn": 40, "scene_place_path": f"{tavern}/meeting_room",
+        "current_positions": {"jareth": {"x": 8, "y": 26, "zone": "MEETING_ROOM"}},
+    }
+    for turn in (player_turn, npc_turn):
+        (tmp_path / f"turn_{turn['turn']:04d}.json").write_text(json.dumps(turn))
+
+    recovered = web_play._player_resume_checkpoint(tmp_path, npc_turn, "gilthaness")
+    assert recovered == player_turn
+    state = web_play.load_resume_state(tmp_path, {}, through_turn=recovered["turn"])
+    assert state[4] == {"gilthaness": (32, 10, "MAIN_ROOM")}
+    npc_turn["hp"] = {"gilthaness": {"current": 0}}
+    assert web_play._player_resume_checkpoint(tmp_path, npc_turn, "gilthaness") is npc_turn
+
+
+def test_resume_in_tavern_preserves_gils_pronouns(tmp_path, monkeypatch):
+    import sys
+
+    monkeypatch.setenv("DRIFTMOOR_WORLD_DB", str(tmp_path / "world.sqlite3"))
+    save_dir = tmp_path / "save"
+    save_dir.mkdir()
+    (save_dir / "turn_0044.json").write_text(json.dumps({
+        "turn": 44,
+        "scene_place_path": "places/driftmoor/broken_lantern",
+        "active_characters": ["gilthaness", "tess"],
+        "current_positions": {
+            "gilthaness": {"x": 32, "y": 10, "zone": "MAIN_ROOM"},
+        },
+    }))
+    monkeypatch.setattr(web_play, "_latest_web_checkpoint_dir", lambda _scene: save_dir)
+    monkeypatch.setattr(sys, "argv", ["web_play.py", "driftmoor", "--resume"])
+    captured = []
+    monkeypatch.setattr(web_play.web, "run_app", lambda app, **_kwargs: captured.append(app))
+
+    web_play.main()
+
+    cfg = captured[0]["runtime"]["config"]
+    assert cfg.character_pronouns["gilthaness"] == "he/him"
+    assert cfg.character_pronouns["tess"] == "she/her"
+    from engine.dm_agent import DMRight
+
+    text = "Gilthaness sits on the stool. She looks toward the kitchen."
+    narration = DMRight().parse_response(text, "gilthaness", 45, cfg.character_pronouns)
+    assert narration.prose == "Gilthaness sits on the stool. He looks toward the kitchen."

@@ -535,6 +535,17 @@ def resolve_venue_plan(intent_text: str, *, lexicon, adapter):
     return max(plans, key=len, default=[])
 
 
+def _is_polite_have_request(question) -> bool:
+    """Recognize an inverted first-person modal with a possession predicate."""
+    return bool(
+        question.is_yesno
+        and not question.wh_word
+        and (getattr(question.auxiliary, "verb", "") or "").lower() in {"may", "can", "could"}
+        and (getattr(question.subject, "pronoun", "") or "").lower() == "i"
+        and (getattr(question.predicate, "verb", "") or "").lower() == "have"
+    )
+
+
 def resolve_commerce_action(intent_text: str, *, lexicon, adapter):
     """Detect a buy/sell intent and ground its object.
 
@@ -551,6 +562,12 @@ def resolve_commerce_action(intent_text: str, *, lexicon, adapter):
     with use_lexicon(lexicon), use_vp_policy(PermissiveVPPolicy()), \
             use_sp_policy(PermissiveSPPolicy()):
         result = executor.execute_layer5(intent_text or "")
+    for question in (getattr(result, "question_phrases", None) or []):
+        if not _is_polite_have_request(question) or not getattr(question.focus, "noun", None):
+            continue
+        goods = _entities_of_kind(adapter.resolve_noun_phrase(question.focus), "catalog")
+        if goods:
+            return "buy", _unique_winner(goods)
     for sp in (getattr(result, "sentence_phrases", None) or []):
         for vp in _predicate_vps(sp):
             vec = getattr(vp, "vector", None)
@@ -807,7 +824,9 @@ def resolve_self_query(intent_text: str, *, lexicon, adapter) -> Optional[str]:
     # "Can I get a shave?" has possession-like GET semantics, but when its SQ
     # focus grounds to a catalog entity it is a commerce query, not a request
     # to enumerate the actor's current inventory.
-    question = (getattr(result, "question_phrases", None) or [None])[0]
+    question = result.question_phrases[0]
+    if _is_polite_have_request(question):
+        return None
     focus = getattr(question, "focus", None)
     grounded_focus = adapter.resolve_noun_phrase(focus) if focus is not None else []
     if (_entities_of_kind(grounded_focus, "catalog")

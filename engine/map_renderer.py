@@ -1640,16 +1640,26 @@ def render_turn_slider_html(
     p.append("<!doctype html><html><head><meta charset='utf-8'>")
     p.append(f"<title>{safe_title} — turn map</title><style>")
     p.append("body{font-family:ui-sans-serif,system-ui,sans-serif;margin:0;"
-             "background:#f7f7f5;color:#111;}.wrap{padding:12px 14px;}"
-             "h1{font-size:14px;margin:0 0 6px;}"
-             ".ctl{display:flex;align-items:center;gap:10px;margin:6px 0 10px;"
-             "font-size:13px;}.ctl #sl{flex:1;}"
-             ".zctl{display:inline-flex;align-items:center;gap:6px;}"
+             "background:#f7f7f5;color:#111;}.wrap{padding:4px 6px;}"
+             ".ctl{display:flex;align-items:center;gap:5px;margin:0 0 4px;"
+             "min-height:28px;font-size:12px;white-space:nowrap;}"
+             ".ctl h1{font-size:13px;margin:0;min-width:0;max-width:32%;"
+             "overflow:hidden;text-overflow:ellipsis;}"
+             ".ctl #sl{flex:1;min-width:36px;margin:0;}"
+             "#rd{font-variant-numeric:tabular-nums;}"
+             "#mapTools{position:relative;}"
+             "#mapTools summary{cursor:pointer;padding:4px 3px;}"
+             ".tools-panel{position:absolute;z-index:10;right:0;top:100%;"
+             "display:grid;gap:5px;min-width:180px;padding:6px;background:#f7f7f5;"
+             "border:1px solid #c7c7c2;border-radius:4px;box-shadow:0 3px 8px #0002;}"
+             ".zctl{display:flex;align-items:center;gap:6px;}"
              ".zctl input{width:88px;}"
              ".hint{color:#555;font-size:12px;white-space:nowrap;}"
-             ".artctl{display:none;gap:4px}.artctl.on{display:inline-flex;}"
-             "svg{width:min(1100px,98vw);height:auto;border:1px solid #c7c7c2;"
-             "background:#0e0e12;}button{font:inherit;padding:3px 10px;cursor:pointer;}")
+             ".artctl{display:none;flex-wrap:wrap;gap:4px;margin-bottom:4px;font-size:12px;}"
+             ".artctl.on{display:flex;}"
+             "svg{display:block;box-sizing:border-box;width:min(1100px,100%);"
+             "height:auto;border:1px solid #c7c7c2;background:#0e0e12;}"
+             "button{font:inherit;padding:3px 6px;cursor:pointer;}")
     p.append(
         ".coord-readout{display:none;position:fixed;pointer-events:none;"
         "background:#111;color:#eee;font:12px/1.4 ui-monospace,monospace;"
@@ -1664,27 +1674,28 @@ def render_turn_slider_html(
     p.append(".deep-landmark-label{font-size:var(--lfs,1.7px);fill:#f0dfae;"
              "paint-order:stroke;stroke:#17140e;stroke-width:.3px;}")
     p.append("</style></head><body><div class='wrap'>")
-    p.append(f"<h1>{safe_title}</h1>")
-    p.append("<div class='ctl'><button id='play'>&#9654; Play</button>"
+    p.append(f"<div class='ctl'><h1 title='{safe_title}'>{safe_title}</h1>"
+             "<button id='play'>&#9654; Play</button>"
              "<button id='fit' title='Reset map view (key: F)'>Fit</button>"
+             f"<input id='sl' aria-label='Turn' type='range' min='0' max='{len(turn_list)-1}' "
+             f"value='{len(turn_list)-1}' step='1'>"
+             "<span id='rd'></span>"
+             "<button id='saveTerrain' style='display:none'>Save terrain</button>"
+             "<details id='mapTools'><summary>Tools</summary><div class='tools-panel'>"
              "<button id='refreshGeo' title='Re-read GEOMETRY.md from disk — picks up manual edits without exiting the scene'>Refresh scene</button>"
              "<button id='editArt' title='Move authored fixtures and initial NPC positions'>Edit layout</button>"
              "<button id='editTerrain' title='Drag road and river control points'>Edit terrain</button>"
-             "<button id='saveTerrain' style='display:none'>Save terrain</button>"
              + ("<label class='hint'><input id='showDeepLandmarks' type='checkbox' checked> Discovered landmarks</label>"
                 if has_discovered_landmarks else "") +
-             "<span id='artctl' class='artctl'><button id='rotL' title='Rotate counterclockwise'>↶</button>"
+             "<label class='zctl'><span class='hint'>Zoom speed</span>"
+             "<input id='zoomSpeed' type='range' min='5' max='40' value='15' step='1'>"
+             "<span class='hint' id='zoomSpeedVal'>15%</span></label>"
+             "<span class='hint'>Scroll to zoom · drag to pan · F to fit</span>"
+             "</div></details></div>"
+             "<div id='artctl' class='artctl'><button id='rotL' title='Rotate counterclockwise'>↶</button>"
              "<button id='rotR' title='Rotate clockwise'>↷</button><button id='smaller'>−</button>"
              "<button id='larger'>+</button><button id='copyVisuals'>Save layout</button>"
-             "<button id='copyGeometry'>Copy coordinates</button></span>"
-             "<span class='zctl'><span class='hint'>Zoom</span>"
-             "<input id='zoomSpeed' type='range' min='5' max='40' value='15' step='1'>"
-             "<span class='hint' id='zoomSpeedVal'>15%</span></span>"
-             f"<input id='sl' type='range' min='0' max='{len(turn_list)-1}' "
-             f"value='{len(turn_list)-1}' step='1'>"
-             "<span id='rd' style='min-width:70px;'></span>"
-             "<span class='hint'>wheel=zoom, drag=pan, F=fit</span>"
-             "</div>")
+             "<button id='copyGeometry'>Copy coordinates</button></div>")
     p.append("<div id='coordReadout' class='coord-readout'></div>")
     p.append(f"<svg id='map' viewBox='{view_x:.2f} {view_top:.2f} {view_w:.2f} {view_h:.2f}' "
              "preserveAspectRatio='xMidYMid meet'>")
@@ -1940,7 +1951,13 @@ def render_turn_slider_html(
     p.append(f"const FRAMES={frames_js};const TURNS={json.dumps(turn_list)};"
              f"const ZONE_EDGES={zone_edges_js};")
     p.append(
-        "const sl=document.getElementById('sl'),rd=document.getElementById('rd');"
+        "const sl=document.getElementById('sl'),rd=document.getElementById('rd'),"
+        "mapTools=document.getElementById('mapTools');"
+        "mapTools.addEventListener('toggle',()=>{window.__mapLastInteract=Date.now();});"
+        "document.addEventListener('pointerdown',e=>{"
+        "if(mapTools.open&&!mapTools.contains(e.target))mapTools.open=false;});"
+        "mapTools.addEventListener('keydown',e=>{if(e.key==='Escape'&&mapTools.open){"
+        "mapTools.open=false;mapTools.querySelector('summary').focus();}});"
         "function show(i){const t=TURNS[i];"
         "document.querySelectorAll('[data-reveal]').forEach(e=>{"
         "e.style.display=(+e.dataset.reveal<=t)?'':'none';});"
@@ -1976,7 +1993,7 @@ def render_turn_slider_html(
         # editing interaction, treat it as abandoned and resume reloading.
         p.append(
             f"setInterval(function(){{if(+sl.value>=TURNS.length-1&&"
-            f"(!window.__mapArtEditing||"
+            f"(!window.__mapArtEditing&&!mapTools.open||"
             f"(Date.now()-(window.__mapLastInteract||0))>60000)&&"
             f"(Date.now()-(window.__mapLastInteract||0))>2500)"
             f"{{location.reload();}}}},{int(live_refresh_secs) * 1000});")
@@ -2005,7 +2022,7 @@ def render_turn_slider_html(
         "if(!r.ok)throw new Error(await r.text());dirty=false;saveBtn.textContent='Saved';setTimeout(()=>saveBtn.textContent='Save layout',1200);return true;}"
         "catch(e){saveBtn.textContent='Save failed';console.error(e);return false;}}"
         "eb.onclick=async function(){window.__mapLastInteract=Date.now();if(editing&&dirty&&!(await save()))return;editing=!editing;window.__mapArtEditing=editing;"
-        "eb.textContent=editing?'Done editing':'Edit layout';"
+        "mapTools.open=false;eb.textContent=editing?'Done editing':'Edit layout';"
         "ctl.classList.toggle('on',editing);s.style.cursor=editing?'default':'grab';"
         "if(editing){sl.value=0;show(0);"
         "document.querySelectorAll('[data-reveal]').forEach(e=>{e.style.display='';});"
@@ -2063,7 +2080,7 @@ def render_turn_slider_html(
         "if(!r.ok)throw new Error(await r.text());dirty=false;save.textContent='Saved';setTimeout(()=>save.textContent='Save terrain',1200);return true;}"
         "catch(e){save.textContent='Save failed';console.error(e);return false;}}"
         "edit.onclick=async function(){window.__mapLastInteract=Date.now();if(editing&&dirty&&!(await persist()))return;editing=!editing;window.__mapArtEditing=editing;"
-        "edit.textContent=editing?'Done terrain':'Edit terrain';save.style.display=editing?'':'none';document.getElementById('editArt').disabled=editing;"
+        "mapTools.open=false;edit.textContent=editing?'Done terrain':'Edit terrain';save.style.display=editing?'':'none';document.getElementById('editArt').disabled=editing;"
         "groups.forEach(g=>g.style.display=editing?'':'none');handles.forEach(h=>h.style.cursor=editing?'move':'');};save.onclick=persist;"
         "handles.forEach(h=>h.addEventListener('mousedown',e=>{if(!editing)return;e.stopPropagation();let p=pt(e);drag={h:h,px:p.x,py:p.y,x:+h.getAttribute('cx'),y:+h.getAttribute('cy')};e.preventDefault();}));"
         "window.addEventListener('mousemove',e=>{if(!drag)return;window.__mapLastInteract=Date.now();let p=pt(e),x=drag.x+p.x-drag.px,y=drag.y+p.y-drag.py;"

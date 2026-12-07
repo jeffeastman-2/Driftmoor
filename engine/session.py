@@ -3802,6 +3802,33 @@ def _build_context(
 # Combat resolver helpers
 # ---------------------------------------------------------------------------
 
+def _resolve_throw_operands(request, cs, characters, positions, active_characters):
+    """Resolve a throw only against weapons in hand and an explicitly named actor."""
+    from engine.combat_resolver import _weapon_name_tokens
+    from engine.loadout import wielded_weapons
+    from engine.verb_resolver import _normalize_target
+
+    object_name = _normalize_target(request[1])
+    target_name = _normalize_target(request[2])
+    throwable = [weapon for weapon in wielded_weapons(cs)
+                 if "thrown" in (weapon.properties or [])]
+    weapons = [weapon for weapon in throwable if object_name in _weapon_name_tokens(weapon)]
+    if not weapons:
+        weapons = [weapon for weapon in throwable
+                   if re.sub(r"\s+\d+$", "", weapon.name.casefold()) == object_name]
+    if len(weapons) != 1:
+        return None, None, f"Choose a single throwable weapon you have in hand for {object_name}."
+    targets = [
+        cid for cid, target in characters.items()
+        if cid in active_characters and cid in positions and target is not cs
+        and target_name in {cid.casefold(), target.character.name.casefold(),
+                            (target.scene_handle or "").casefold()}
+    ]
+    if len(targets) != 1:
+        return None, None, f"Cannot identify a single target named {request[2]}."
+    return weapons[0], targets[0], None
+
+
 def _intent_is_attack(intent_text: str) -> bool:
     """Return True if the Player-Left intent string describes an attack action.
 
@@ -4091,6 +4118,7 @@ def _handle_item_transfer(
     cs: "CharacterSession",
     authored_response: Optional[str],
     recipient_override: Optional[str] = None,
+    drop_surface=None,
 ) -> None:
     """Apply a take/drop/give possession change and log the outcome.
 
@@ -4236,12 +4264,23 @@ def _handle_item_transfer(
             item_obj, from_id=character_id, to_id=None, characters=characters,
             move_ownership=False, coin_cp=0, target_pos=actor_pos,
         )
+        from models.thing import IN_WORLD
+
+        carry = getattr(item_obj, "carry", None)
+        if carry is not None:
+            carry.location = IN_WORLD
+            carry.hands = 0
+        destination = f"in {actor_zone.upper() or 'this zone'}"
+        if drop_surface is not None:
+            from engine.manipulation import place_on_table
+
+            place_on_table(item_obj, drop_surface)
+            destination = f"on {drop_surface.label or drop_surface.id}"
         flavor = authored_response or f"{actor_handle} sets down the {label}."
         _emit(
-            f"[ITEM-TRANSFER] {character_id} drops {label} in "
-            f"{actor_zone.upper() or 'this zone'}: {flavor}",
-            f"{actor_handle} sets the {label} down.",
-            f"you set down {label} in {actor_zone.upper() or 'this zone'}.",
+            f"[ITEM-TRANSFER] {character_id} drops {label} {destination}: {flavor}",
+            f"{actor_handle} sets the {label} down {destination}.",
+            f"you set down {label} {destination}.",
         )
         return
 
@@ -4858,13 +4897,25 @@ def _save_turn(
             for char_id, cs in characters.items()
             if char_id in active
         },
+        "condition_extensions": {
+            char_id: dict(cs.condition.extensions)
+            for char_id, cs in characters.items()
+            if getattr(cs, "condition", None) is not None
+        },
+        "need_damage_minutes": {
+            char_id: dict(cs.condition.need_damage_minutes)
+            for char_id, cs in characters.items()
+            if getattr(cs, "condition", None) is not None
+        },
         "hp": {
             char_id: {
                 "current": getattr(cs.character, "current_hp", cs.character.hp),
                 "max": cs.character.hp,
             }
             for char_id, cs in characters.items()
-            if char_id in active
+            if char_id in active or (
+                getattr(cs.character, "hp", 0) > 0 and getattr(cs.character, "current_hp", 0) <= 0
+            )
         },
         "current_positions": {
             char_id: {"x": pos[0], "y": pos[1], "zone": pos[2]}
@@ -5000,6 +5051,7 @@ def _persist_world_state(
         if cs is None:
             continue
         char = cs.character
+        condition = getattr(cs, "condition", None)
         updates.append({
             "entity_type": "character",
             "entity_id": str(character_id),
@@ -5009,6 +5061,8 @@ def _persist_world_state(
                 "x": float(pos[0]),
                 "y": float(pos[1]),
                 "zone": str(pos[2] or ""),
+                "condition_extensions": getattr(condition, "extensions", None),
+                "need_damage_minutes": getattr(condition, "need_damage_minutes", None),
                 "inventory": list(getattr(char, "inventory", []) or []),
                 "current_hp": getattr(char, "current_hp", getattr(char, "hp", None)),
                 "wielded": list(getattr(cs, "wielded", []) or []),
@@ -5043,6 +5097,8 @@ def _persist_world_state(
 def load_resume_state(
     checkpoint_dir: Path,
     characters: dict[str, CharacterSession],
+    *,
+    through_turn: int | None = None,
 ) -> tuple[
     int,
     int | None,
@@ -5081,9 +5137,13 @@ def load_resume_state(
     last_turn = 0
     last_game_minutes: int | None = None
     last_active_characters: set[str] | None = None
+    last_data: dict = {}
 
     for path in files:
         data = json.loads(path.read_text(encoding="utf-8"))
+        if through_turn is not None and data["turn"] > through_turn:
+            continue
+        last_data = data
         last_turn = data["turn"]
 
         gt = data.get("game_time")
@@ -5100,10 +5160,17 @@ def load_resume_state(
             scene_history += entry
 
     # Restore conditions from the last checkpoint
-    last_data = json.loads(files[-1].read_text(encoding="utf-8"))
     for char_id, state_dict in last_data.get("conditions", {}).items():
         if char_id in characters:
             characters[char_id].condition.state = NeurochemicalState.from_dict(state_dict)
+
+    for field_name, attribute in (
+        ("condition_extensions", "extensions"),
+        ("need_damage_minutes", "need_damage_minutes"),
+    ):
+        for char_id, values in last_data.get(field_name, {}).items():
+            if char_id in characters:
+                setattr(characters[char_id].condition, attribute, dict(values))
 
     # Restore HP from last checkpoint so characters resume with correct health
     for char_id, hp_dict in last_data.get("hp", {}).items():
@@ -5991,6 +6058,7 @@ def _intent_from_transport_text(
 ) -> ActionIntent:
     """Convert a human utterance into a minimal ActionIntent."""
     cleaned = " ".join((text or "").strip().split())
+    cleaned = re.sub(r"^id(?=\s+like\b)", "I'd", cleaned, flags=re.IGNORECASE)
     if not cleaned:
         cleaned = "Hold position and observe surroundings."
     # A literal map coordinate typed by the human is already grounded input.
@@ -6213,6 +6281,7 @@ async def _player_roles_via_transport(
     items: Optional[dict] = None,
     current_positions: Optional[dict] = None,
     answer_query=None,
+    is_shop_order=None,
     dialogue_partner: str = "",
 ) -> tuple[ActionIntent, CharacterOutput]:
     """Run player roles using transport-backed human input when configured.
@@ -6329,14 +6398,15 @@ async def _player_roles_via_transport(
         # engine answers them directly, no '?' or wh-word required and no LLM.
         # Only a question LATN can't answer falls to the DM (annotated); a
         # non-question returns None here and drops to the action resolver below.
-        grounded_answer = answer_query(inbound) if answer_query is not None else None
+        spoken_input = _is_explicit_spoken_utterance(inbound)
+        shop_order = not spoken_input and is_shop_order is not None and is_shop_order(inbound)
+        grounded_answer = answer_query(inbound) if answer_query is not None and not shop_order else None
         if grounded_answer is not None:
             await _send(grounded_answer)
             continue
         # A question goes to the DM, not the action resolver: answer it and keep
         # the dialog open (no cap) until the player states an actual intent.
-        if (_looks_like_question(inbound)
-                and not _is_explicit_spoken_utterance(inbound)):
+        if _looks_like_question(inbound) and not (spoken_input or shop_order):
             answer = await _dm_answer(turn_cycle, context, inbound)
             # Flag DM/LLM involvement: these questions are answered by the model,
             # not LATN+the engine, so the player can see where the parser hasn't
@@ -6567,6 +6637,7 @@ async def iter_session(
     initial_spell_runtime: Optional[SpellRuntimeState] = None,
     on_character_acted: "Callable[[str, int, dict, CharacterTurnResult], None] | None" = None,
     on_scene_transition: "Callable[[str, object], None] | None" = None,
+    scene_owner_id: str | None = None,
 ) -> AsyncIterator[TurnResult]:
     """Async generator — yields one TurnResult per turn.
 
@@ -6616,6 +6687,11 @@ async def iter_session(
         initial_active_characters & set(characters.keys())
         if initial_active_characters is not None
         else set(characters.keys()) - dormant
+    )
+
+    active_characters.difference_update(
+        cid for cid, cs in characters.items()
+        if getattr(cs.character, "hp", 0) > 0 and cs.character.current_hp <= 0
     )
 
     story_turns_remaining = num_turns
@@ -6902,6 +6978,17 @@ async def iter_session(
                     _dbg(f"[QUERY] resolve_query failed for {_char_id}: {e}")
                     return None
 
+            def _is_shop_order(text):
+                if not re.match(r"^\s*(?:may|can|could)\s+i\s+have\b", text, re.IGNORECASE):
+                    return False
+                from engine.latn_integration import resolve_commerce
+
+                catalog = _driftmoor_shop_catalog()
+                keeper = _current_shopkeeper(characters, active_characters, catalog)
+                return bool(keeper and resolve_commerce(
+                    text, items, characters, "", catalog.entries_for(keeper), scene_geometry,
+                ))
+
             _dialogue_partner_id = active_dialogues.get(character_id)
             _dialogue_partner_label = ""
             if _dialogue_partner_id:
@@ -6932,6 +7019,7 @@ async def iter_session(
                 items=items,
                 current_positions=current_positions,
                 answer_query=_answer_query,
+                is_shop_order=_is_shop_order,
                 dialogue_partner=_dialogue_partner_label,
             )
             # Developer commands are claimed before LATN diagnostics.  Their
@@ -7287,7 +7375,16 @@ async def iter_session(
             else:
                 search_history.pop(character_id, None)
 
-            use_resolver = (
+            throw_request = re.fullmatch(
+                r"(?:i\s+)?(?:throw|hurl)\s+(.+?)\s+at\s+(.+?)[.!?]?",
+                (intent.intent or "").strip(), re.IGNORECASE,
+            )
+            throw_weapon = throw_target = throw_message = None
+            if throw_request:
+                throw_weapon, throw_target, throw_message = _resolve_throw_operands(
+                    throw_request, cs, characters, current_positions, active_characters,
+                )
+            use_resolver = throw_request is not None or (
                 in_combat
                 and bool(cs.weapons)
                 and _intent_is_attack(intent.intent)
@@ -7417,7 +7514,7 @@ async def iter_session(
                     ]
             if use_resolver:
                 # Find best target: interaction_target hint first, then nearest hostile
-                target_id = _find_combat_target(
+                target_id = throw_target if throw_request else _find_combat_target(
                     intent, character_id, characters, current_positions,
                     active_characters,
                 )
@@ -7430,7 +7527,7 @@ async def iter_session(
                     from engine.verb_resolver import (
                         detect_transfer_verb, authored_transfer_response,
                     )
-                    if detect_transfer_verb(intent.intent or "") == "take":
+                    if not throw_request and detect_transfer_verb(intent.intent or "") == "take":
                         _wi = _find_takeable_weapon_item(
                             intent.intent or "", items, actor_zone)
                         if _wi is not None:
@@ -7454,7 +7551,8 @@ async def iter_session(
                     # auto-draw the weapon they're attacking with, so the
                     # resolver swings the right thing.
                     _loadout_log: list[str] = []
-                    _apply_loadout_intent(intent.intent, cs, _loadout_log)
+                    if not throw_request:
+                        _apply_loadout_intent(intent.intent, cs, _loadout_log)
                     resolver = CombatResolver()
                     attack_disadvantage = _has_vicious_mockery_disadvantage(
                         spell_runtime, character_id
@@ -7472,16 +7570,34 @@ async def iter_session(
                         intent_text=intent.intent,
                         attack_disadvantage=attack_disadvantage,
                         preferred_weapon=_preferred_weapon,
+                        thrown_weapon=throw_weapon,
                     )
+                    if throw_weapon is not None:
+                        if adjudication.approved:
+                            from engine.manipulation import _drop_weapon_to_ground
+
+                            landing = current_positions[target_id]
+                            if items is None:
+                                items = {}
+                            _drop_weapon_to_ground(
+                                cs, throw_weapon, items, landing, landing[2], character_id,
+                            )
+                            target_name = characters[target_id].character.name
+                            hit_or_miss = "hits" if target_id in adjudication.hp_damage else "misses"
+                            throw_message = (
+                                f"{_char_handle(cs, character_id)} throws {throw_weapon.name} "
+                                f"at {target_name} and {hit_or_miss}. It lands near {target_name}."
+                            )
+                        else:
+                            throw_message = adjudication.notes
                     # Narrate the pickup, then the draw/sheathe, before the swing.
                     if _loadout_log:
                         attack_log[:0] = [f"[LOADOUT] {character_id}: "
                                           + ", ".join(_loadout_log)]
                     if _pickup_log:
                         attack_log[:0] = _pickup_log
-                    if attack_disadvantage and _consume_vicious_mockery_disadvantage(
-                        spell_runtime, character_id
-                    ):
+                    if (adjudication.approved and attack_disadvantage
+                            and _consume_vicious_mockery_disadvantage(spell_runtime, character_id)):
                         attack_log.append(
                             f"[SPELL] {character_id} consumed Vicious Mockery disadvantage on this attack"
                         )
@@ -7584,6 +7700,11 @@ async def iter_session(
                         characters[target_id].condition.apply_delta(
                             {"cortisol": 0.12, "norepinephrine": 0.08}
                         )
+                elif throw_message:
+                    adjudication = Adjudication(
+                        character_id, turn_num, approved=False, notes=throw_message,
+                    )
+                    attack_log = []
                 else:
                     # No valid target — fall through to DM-Left
                     use_resolver = False
@@ -7764,16 +7885,23 @@ async def iter_session(
                         f"text '{intent.intent}'."
                     )
 
-            if _posture_denied:
+            from engine.manipulation import resolve_drop_surface
+
+            drop_surface, drop_denied = resolve_drop_surface(
+                intent.intent, items, current_positions.get(character_id, (0.0, 0.0, "")),
+            )
+            possession_text = (
+                re.split(r"\s+(?:on|onto)\s+", intent.intent, maxsplit=1, flags=re.IGNORECASE)[0]
+                if drop_surface is not None else intent.intent
+            )
+            if _posture_denied or drop_denied:
                 # An unresolved support must not move the actor or change posture.
                 player_target = None
                 player_waypoints = None
                 intent.movement_target = None
                 adjudication.movement_target = None
-                attack_log.append(
-                    f"[POSTURE] DENIED by the engine: {_posture_denied} "
-                    "Tell the player this result. Do not narrate movement or sitting."
-                )
+                adjudication.approved = False
+                adjudication.notes = _posture_denied or drop_denied
 
             # The model sometimes describes an interaction in the free-text
             # intent (e.g. "I press the top glyph") but leaves the structured
@@ -8230,13 +8358,13 @@ async def iter_session(
                         f"[LOADOUT] {character_id}: " + ", ".join(_loadout_log)
                     )
                 loadout.materialize_things(cs)
-                _thing = manipulation.find_possessed_thing(cs, intent.intent)
+                _thing = manipulation.find_possessed_thing(cs, possession_text)
                 if _thing is None:
                     _thing = manipulation.find_possessed_scene_thing(
                         cs,
-                        intent.intent,
+                        possession_text,
                         items,
-                        intent.interaction_target,
+                        None if drop_surface is not None else intent.interaction_target,
                     )
                 if _thing is not None:
                     _verb = manipulation.classify_verb(intent.intent, _thing)
@@ -8250,7 +8378,7 @@ async def iter_session(
                             cs, _verb, _thing, items=items, actor_pos=_wpos,
                             actor_zone=_wpos[2] if len(_wpos) > 2 else "",
                             character_id=character_id, game_time=game_time,
-                            turn_num=turn_num)
+                            turn_num=turn_num, drop_surface=drop_surface)
                         if _mr.applied:
                             _kit_manip_applied = True
                             attack_log.extend(_mr.log)
@@ -8330,7 +8458,7 @@ async def iter_session(
                 and not use_resolver
                 and not _kit_manip_applied
                 and items
-                and intent.interaction_target
+                and (intent.interaction_target or drop_surface is not None)
             ):
                 from engine.verb_resolver import (
                     detect_transfer_verb,
@@ -8344,8 +8472,8 @@ async def iter_session(
                 # Geometry-rendered zones come uppercase; items carry the
                 # canonical-cased zone from CONTENTS.md. Match case-insensitive.
                 resolved = resolve_item_interaction(
-                    intent_text=intent.intent or "",
-                    interaction_target=intent.interaction_target,
+                    intent_text=possession_text or "",
+                    interaction_target=None if drop_surface is not None else intent.interaction_target,
                     items=items,
                     characters=characters,
                     character_zone=actor_zone,
@@ -8436,6 +8564,7 @@ async def iter_session(
                                 item_obj, transfer_verb
                             ),
                             recipient_override=_recipient_override,
+                            drop_surface=drop_surface,
                         )
                     else:
                         # State-mutating presses on a puzzle input route through
@@ -8561,7 +8690,8 @@ async def iter_session(
             # crossed the threshold. Movement coordinates alone cannot express
             # this distinction, and otherwise prose may claim entry while the
             # engine merely moved the actor closer to the door.
-            if _enter_info is not None:
+            follows_scene = scene_owner_id is None or character_id == scene_owner_id
+            if _enter_info is not None and follows_scene:
                 _venue_now = current_positions.get(
                     character_id, (0.0, 0.0, "")
                 )
@@ -8582,7 +8712,7 @@ async def iter_session(
                         f"[VENUE] {character_id}: reached the doorway and "
                         f"entered the {_venue_label} this turn."
                     )
-            elif intent.intent:
+            elif intent.intent and follows_scene:
                 _immediate_venue = _infer_driftmoor_venue_transition(
                     intent.intent,
                     getattr(scene_geometry, "place_path", "")
@@ -8604,17 +8734,28 @@ async def iter_session(
                         f"{_immediate_venue.replace('_', ' ')} this turn."
                     )
 
-            cr = await turn_cycle.narrate_turn(
-                intent, output, adjudication, "",
-                resolution_log=attack_log if attack_log else None,
-                character_pronouns=character_pronouns,
-                perception=context.perception,
-            )
+            engine_message = _posture_denied or drop_denied or throw_message
+            if engine_message:
+                # This is an engine response to the player's command. Send it
+                # through the normal result stream without asking the narrator
+                # to reproduce it.
+                cr = CharacterTurnResult(
+                    character_id, turn_num, intent, output, adjudication,
+                    Narration(character_id, turn_num, prose=engine_message),
+                )
+                turn_cycle.history.append(cr)
+            else:
+                cr = await turn_cycle.narrate_turn(
+                    intent, output, adjudication, "",
+                    resolution_log=attack_log if attack_log else None,
+                    character_pronouns=character_pronouns,
+                    perception=context.perception,
+                )
             turn_result.character_results.append(cr)
 
             # Scene transition hook: Driftmoor town <-> authored interior venues.
             # Keep it conservative: one transition request per turn (first wins).
-            if pending_scene_transition is None:
+            if follows_scene and pending_scene_transition is None:
                 _cur_place = getattr(scene_geometry, "place_path", "") if scene_geometry else ""
                 _cur_zone = current_positions.get(character_id, (0.0, 0.0, ""))[2]
                 _source_scene = Path(_cur_place).name if _cur_place else ""
@@ -8884,6 +9025,32 @@ async def iter_session(
         # Move current-turn ledger entries into the sliding window
         ledger.flush_turn()
 
+        if game_time is not None:
+            from engine.needs import advance_needs
+
+            for cid in sorted(active_characters):
+                cs = characters[cid]
+                character = cs.character
+                if getattr(character, "current_hp", 0) <= 0:
+                    continue
+                losses = advance_needs(cs.condition, game_time.turn_duration)
+                if not losses:
+                    continue
+                damage = min(character.current_hp, sum(losses.values()))
+                character.current_hp -= damage
+                causes = " and ".join(
+                    {"hunger": "starvation", "thirst": "dehydration"}[need] for need in losses
+                )
+                message = f"{_char_handle(cs, cid)} loses {damage} HP from {causes}."
+                if character.current_hp == 0:
+                    active_characters.discard(cid)
+                    if pending_scene_transition and pending_scene_transition[0] == cid:
+                        pending_scene_transition = None
+                    message += f" {_char_handle(cs, cid)} dies."
+                    ledger.permanent_events.append(f"[DEATH] {message}")
+                recent_events.append((turn_num, message))
+                _append_memory_note(cs, f"Turn {turn_num}: {message}")
+
         # Apply deferred scene transition after the turn's narration is emitted.
         # The next turn runs in the destination scene with its own geometry,
         # items, and active cast while preserving the acting player's state.
@@ -8957,6 +9124,11 @@ async def iter_session(
                     character_roles.update(cfg.roles)
                     turn_cycle.character_roles = character_roles
 
+                    actor_pronouns = (character_pronouns or {}).get(actor_id)
+                    if actor_pronouns:
+                        cfg.character_pronouns[actor_id] = actor_pronouns
+                    character_pronouns = cfg.character_pronouns
+
                     game_state_summary = cfg.game_state_summary
                     geometry_summary = cfg.geometry_summary
                     scene_geometry = cfg.scene_geometry
@@ -8987,7 +9159,12 @@ async def iter_session(
 
                     # Rebuild active set for the destination scene.
                     dormant = initial_dormant_set(characters)
-                    active_characters = set(characters.keys()) - dormant
+                    active_characters = {
+                        cid for cid, cs2 in characters.items()
+                        if cid not in dormant and (
+                            getattr(cs2.character, "hp", 0) <= 0 or cs2.character.current_hp > 0
+                        )
+                    }
 
                     # Position everyone at destination starts; actor uses their
                     # saved return anchor when stepping back out to Driftmoor.
@@ -9161,6 +9338,7 @@ async def run_session(
     on_turn: "Callable[[TurnResult], None] | None" = None,
     on_character_acted: "Callable[[str, int, dict, CharacterTurnResult], None] | None" = None,
     on_scene_transition: "Callable[[str, object], None] | None" = None,
+    scene_owner_id: str | None = None,
 ) -> SessionResult:
     """Run a complete game session and return all results.
 
@@ -9193,6 +9371,7 @@ async def run_session(
         initial_spell_runtime=initial_spell_runtime,
         on_character_acted=on_character_acted,
         on_scene_transition=on_scene_transition,
+        scene_owner_id=scene_owner_id,
     ):
         turns.append(turn_result)
         if on_turn is not None:

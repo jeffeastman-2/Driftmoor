@@ -74,7 +74,7 @@ def resolve_seating_target(intent_text, items, scene_geometry, actor_position):
             return None, f"{name} is unavailable as a seat."
         if len(candidates) > 1 and (np.vector.isa("definite") or np.determiner == "the"):
             labels = ", ".join(item.label or item.id for item in candidates)
-            return None, f"Which seat do you mean ({labels})?"
+            return None, f"Ambiguous: Please be more explicit ({labels})"
         ax, ay = actor_position[:2] if actor_position else (0.0, 0.0)
         item = min(candidates, key=lambda seat: (
             math.hypot(seat.position.x - ax, seat.position.y - ay), seat.id))

@@ -10,7 +10,13 @@ comma-separated list applied to the eater when the item is consumed:
 - `<dopamine|cortisol|norepinephrine|endorphins|serotonin|acetylcholine|oxytocin> <delta>` — a neurochemical nudge
 - `status <name>` — add a status condition
 
-Hunger/thirst use *need* framing (they drift up over time; consuming lowers them).
+Hunger and thirst use a 0–1 scale that rises with elapsed game time. From zero,
+hunger takes 72 hours to fill and thirst takes 24 hours. At maximum, starvation
+costs 1 HP per six hours and dehydration costs 1 HP per hour. Eating or drinking
+reduces its corresponding need by 0.25 unless the item supplies its own
+adjustment. A scene character can override its rates with
+`hunger_hours_to_max` and `thirst_hours_to_max`. Set a rate to zero to disable
+that need's progression and damage.
 
 | id | price | name | kind | effects |
 |----|-------|------|------|---------|

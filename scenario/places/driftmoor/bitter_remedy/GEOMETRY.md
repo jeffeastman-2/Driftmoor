@@ -71,6 +71,6 @@ on exterior walls. Crooked chimney.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| experiment_table | 11 | 16 |  | Experiment table | table |
+| experiment_table | 11 | 16 |  | Experiment table | furniture:table |

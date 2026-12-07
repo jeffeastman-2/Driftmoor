@@ -357,7 +357,7 @@ def test_barbershop_floor_and_fixtures_are_independently_editable(tmp_path):
     assert "class='zone-floor-art'" in rendered
     assert rendered.count("class='visual-overlay'") == 9
     for target in (
-        "barber_chair_3.25", "barber_chair_6.5", "mirror", "tonic_shelf",
+        "barber_chair_1", "barber_chair_2", "mirror", "tonic_shelf",
         "potbelly_stove", "washstand", "striped_pole", "central_rug",
     ):
         assert f"data-target='{target}'" in rendered
@@ -740,9 +740,9 @@ def test_map_markers_use_tooltips_without_duplicate_text_labels(tmp_path, monkey
     map_renderer.render_turn_slider_html(source, out, snapshot_dir=tmp_path)
     rendered = out.read_text(encoding="utf-8")
 
-    assert "<title>Barber Chair 3.25" in rendered
+    assert "<title>Barber Chair 1" in rendered
     assert "<title>Central Rug" in rendered
-    assert ">Barber Chair 3.25</text>" not in rendered
+    assert ">Barber Chair 1</text>" not in rendered
     assert ">Central Rug</text>" not in rendered
     assert ">Front Door</text>" not in rendered
     assert ">Unillustrated Fixture</text>" in rendered

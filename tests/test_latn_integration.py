@@ -285,3 +285,48 @@ def test_direction_and_feet_tokens_have_semantic_dims():
         return False
 
     assert _carries_unit_ft()
+
+
+@pytest.mark.parametrize("question", [
+    "do you have anything to eat",
+    "do you have any food",
+    "What do you have to eat?",
+])
+def test_food_questions_list_only_priced_edible_goods(question):
+    from models.shop_catalog import ShopCatalog
+    from models.thing import DRINKABLE, EDIBLE, Thing
+
+    entries = ShopCatalog([
+        Thing(id="stew", name="Lamb Stew", price="2 sp", vendor_id="tess", affordances={EDIBLE}),
+        Thing(id="ale", name="Driftmoor Ale", price="4 cp", vendor_id="tess", affordances={DRINKABLE}),
+        Thing(id="room", name="Room rental", price="5 sp", vendor_id="tess"),
+    ]).entries_for("tess")
+    assert latn_integration.resolve_query(question, {}, {}, "", entries) == (
+        "Food available: Lamb Stew (2 sp)."
+    )
+    assert latn_integration.resolve_query(question, {}, {}, "", []) == (
+        "No food is listed for sale here."
+    )
+
+
+def test_room_requests_quote_lodging_and_legacy_lodging_is_excluded_from_food():
+    from models.shop_catalog import ShopCatalog
+    from models.thing import EDIBLE, Thing
+
+    entries = ShopCatalog([
+        Thing(id="basic_room_per_night", name="Basic room (per night)",
+              price="5 sp", vendor_id="martha", category="service"),
+        Thing(id="storage_shed_overflow_per_night", name="Storage shed overflow (per night)",
+              price="2 sp", vendor_id="martha", affordances={EDIBLE}),
+        Thing(id="stew", name="Lamb Stew", price="2 sp", vendor_id="martha", affordances={EDIBLE}),
+    ]).entries_for("martha")
+
+    for text in ("hello, can I get a room?", "can I rent a room?", "I'd like a room"):
+        answer = latn_integration.resolve_query(text, {}, {}, "", entries)
+        assert answer.startswith("Lodging rates:")
+        assert "Basic room (per night) (5 sp)" in answer
+        assert "Lamb Stew" not in answer
+
+    assert latn_integration.resolve_query("do you have any food", {}, {}, "", entries) == (
+        "Food available: Lamb Stew (2 sp)."
+    )

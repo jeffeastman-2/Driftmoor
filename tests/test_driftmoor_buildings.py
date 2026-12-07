@@ -376,6 +376,16 @@ def test_broken_lantern_items_live_in_their_physical_subplaces():
     }
 
 
+def test_broken_lantern_knife_uses_a_weapon_profile_and_local_description():
+    cfg = configure_from_place_path("places/driftmoor/broken_lantern")
+    knife = cfg.items["kitchen_knife"]
+    assert knife.pickable
+    assert knife.weapon.id == knife.id
+    assert knife.weapon.damage_dice == "1d4"
+    assert "light" in knife.weapon.properties
+    assert "chopped onions and carrots" in knife.description
+
+
 @pytest.mark.parametrize(
     "start",
     [

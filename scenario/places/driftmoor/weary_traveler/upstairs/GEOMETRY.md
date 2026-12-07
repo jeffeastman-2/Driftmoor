@@ -99,11 +99,11 @@ three to a side; the stair arrives at the southeast landing.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| guest_room_1_bed | 5 | 19 |  | Guest room 1 bed | bed |
-| guest_room_2_bed | 16 | 19 |  | Guest room 2 bed | bed |
-| guest_room_3_bed | 27.5 | 19 |  | Guest room 3 bed | bed |
-| guest_room_4_bed | 5 | -9 |  | Guest room 4 bed | bed |
-| guest_room_5_bed | 16 | -9 |  | Guest room 5 bed | bed |
-| guest_room_6_bed | 27.5 | -9 |  | Guest room 6 bed | bed |
+| guest_room_1_bed | 5 | 19 |  | Guest room 1 bed | furniture:bed |
+| guest_room_2_bed | 16 | 19 |  | Guest room 2 bed | furniture:bed |
+| guest_room_3_bed | 27.5 | 19 |  | Guest room 3 bed | furniture:bed |
+| guest_room_4_bed | 5 | -9 |  | Guest room 4 bed | furniture:bed |
+| guest_room_5_bed | 16 | -9 |  | Guest room 5 bed | furniture:bed |
+| guest_room_6_bed | 27.5 | -9 |  | Guest room 6 bed | furniture:bed |

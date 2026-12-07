@@ -108,15 +108,15 @@ the altar) → garden → residential wing doors along the garden's east edge.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| bench_left | 31.183 | 11.277 |  | Bench left | bench |
-| bench_right | 31.131 | 14.878 |  | Bench right | bench |
-| pew_sw | 18.299 | 7.906 |  | Pew sw | pew |
-| pew_se | 31.176 | 7.917 |  | Pew se | pew |
-| pew_nw | 18.302 | 11.325 |  | Pew nw | pew |
-| pew_ne | 18.286 | 14.899 |  | Pew ne | pew |
-| sanctuary_bed | 41.342 | 33.629 |  | Sanctuary bed | bed |
-| sacristy_table | 41.454 | 43 |  | Sacristy table | table |
-| eldens_bed | 41.552 | 63.63 |  | Eldens bed | bed |
-| miras_bed | 41.762 | 73.629 |  | Miras bed | bed |
+| bench_left | 31.183 | 11.277 |  | Bench left | furniture:bench |
+| bench_right | 31.131 | 14.878 |  | Bench right | furniture:bench |
+| pew_sw | 18.299 | 7.906 |  | Pew sw | furniture:pew |
+| pew_se | 31.176 | 7.917 |  | Pew se | furniture:pew |
+| pew_nw | 18.302 | 11.325 |  | Pew nw | furniture:pew |
+| pew_ne | 18.286 | 14.899 |  | Pew ne | furniture:pew |
+| sanctuary_bed | 41.342 | 33.629 |  | Sanctuary bed | furniture:bed |
+| sacristy_table | 41.454 | 43 |  | Sacristy table | furniture:table |
+| eldens_bed | 41.552 | 63.63 |  | Eldens bed | furniture:bed |
+| miras_bed | 41.762 | 73.629 |  | Miras bed | furniture:bed |

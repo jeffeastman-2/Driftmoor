@@ -616,7 +616,7 @@ def _apply_equipment(session, id_stats, cfg, weapon_library, armor_library,
     if free_text:
         session.character.equipment = free_text
     # Seed hunger/thirst when the character carries food/drink, so consuming
-    # visibly reduces them (until a needs tick drives them over time).
+    # visibly reduces them from the start of a new run.
     if getattr(session, "condition", None) is not None and any(
             (EDIBLE in t.affordances or DRINKABLE in t.affordances) for t in pack):
         ext = session.condition.extensions
@@ -844,6 +844,11 @@ def _build_condition(char_id: str, char_name: str, cfg: dict[str, str]) -> Chara
         character_name=char_name,
         state=state,
         profiles=profiles,
+        need_hours_to_max={
+            need: float(cfg[f"{need}_hours_to_max"])
+            for need in ("hunger", "thirst")
+            if f"{need}_hours_to_max" in cfg
+        },
     )
 
 

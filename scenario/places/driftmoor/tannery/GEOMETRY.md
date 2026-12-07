@@ -53,6 +53,6 @@ hide racks and tools. Strong smell keeps visitors away.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| tool_bench | 11.917 | 9.91 |  | Tool bench | bench |
+| tool_bench | 11.917 | 9.91 |  | Tool bench | furniture:bench |

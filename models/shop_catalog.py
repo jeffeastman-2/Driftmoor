@@ -31,6 +31,12 @@ class CatalogEntry:
     weight_lb: float
     shop_id: str  # the owning shopkeeper (vendor)
 
+    affordances: frozenset[str] = frozenset()
+
+    @property
+    def is_nightly_lodging(self) -> bool:
+        return self.catalog_id.endswith("_per_night")
+
     @classmethod
     def from_thing(cls, t: Thing) -> "CatalogEntry":
         return cls(
@@ -41,6 +47,7 @@ class CatalogEntry:
             category=t.category,
             weight_lb=t.weight_lb,
             shop_id=t.owner or t.vendor_id or "",
+            affordances=frozenset(t.affordances),
         )
 
 

@@ -53,6 +53,6 @@ in the back with bolts of cloth and a cutting table.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| cutting_table | 10.043 | 8.707 |  | Cutting table | table |
+| cutting_table | 10.043 | 8.707 |  | Cutting table | furniture:table |

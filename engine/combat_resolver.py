@@ -221,6 +221,7 @@ class CombatResolver:
         intent_text: str = "",
         attack_disadvantage: bool = False,
         preferred_weapon: "Weapon | None" = None,
+        thrown_weapon: "Weapon | None" = None,
     ) -> tuple[Adjudication, list[str]]:
         """Resolve one attack action. Returns (Adjudication, log_lines).
 
@@ -242,7 +243,10 @@ class CombatResolver:
 
         # 1. Move toward target
         dist_before = _distance(attacker_pos, target_pos)
-        new_pos = _move_toward(attacker_pos, target_pos, speed_ft, scene_geometry)
+        new_pos = (
+            attacker_pos if thrown_weapon is not None
+            else _move_toward(attacker_pos, target_pos, speed_ft, scene_geometry)
+        )
         dist_after = _distance(new_pos, target_pos)
         if dist_before > dist_after + 0.1:
             log.append(
@@ -259,7 +263,8 @@ class CombatResolver:
         if preferred_weapon is not None and preferred_weapon in weapons:
             weapon = preferred_weapon
         weapon = (
-            weapon
+            thrown_weapon
+            or weapon
             or _named_weapon(intent_text, weapons, dist_after)
             or _best_weapon(weapons, dist_after, prefer_ranged=prefer_ranged)
         )
@@ -275,6 +280,22 @@ class CombatResolver:
                 spatial_events=["combat_initiated"],
             )
             return adj, log
+
+        if thrown_weapon is not None:
+            from models.space_time import Position
+
+            reason = ""
+            if thrown_weapon not in weapons or "thrown" not in (thrown_weapon.properties or []):
+                reason = f"{thrown_weapon.name} is not ready to throw."
+            elif dist_after > thrown_weapon.max_effective_range:
+                reason = f"{target_char.name} is out of throwing range."
+            elif scene_geometry is not None and not scene_geometry.can_see(
+                Position(*attacker_pos[:2]), Position(*target_pos[:2])
+            ):
+                reason = f"There is no clear line to {target_char.name}."
+            if reason:
+                return Adjudication(character_id, turn, approved=False, notes=reason), []
+            attack_disadvantage = attack_disadvantage or dist_after > thrown_weapon.range_normal
 
         # 3. Roll attack
         if attack_disadvantage:
@@ -320,8 +341,13 @@ class CombatResolver:
         events = ["combat_initiated"]
 
         # 5. Build notes
+        location_note = (
+            f"Threw from {dist_after:.1f} ft away from {target_id}."
+            if thrown_weapon is not None
+            else f"Moved to {new_pos[:2]}, {dist_after:.1f} ft from {target_id}."
+        )
         notes_parts = [
-            f"Moved to {new_pos[:2]}, {dist_after:.1f} ft from {target_id}.",
+            location_note,
             f"{weapon.name}: d20={d20}+{weapon.attack_bonus}={total_roll} vs AC {ac} → {'HIT' if hit else 'MISS'}.",
         ]
         if hit:
@@ -331,8 +357,8 @@ class CombatResolver:
             character_id=character_id,
             turn=turn,
             approved=True,
-            new_position=new_pos,
-            movement_target=(new_pos[0], new_pos[1]),
+            new_position=new_pos if thrown_weapon is None else None,
+            movement_target=(new_pos[0], new_pos[1]) if thrown_weapon is None else None,
             condition_deltas=attacker_deltas,
             spatial_events=events,
             attacks=[{

@@ -71,6 +71,6 @@ boundary stays hand-authored.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| dining_table | 13 | 11.798 |  | Dining table | table |
+| dining_table | 13 | 11.798 |  | Dining table | furniture:table |

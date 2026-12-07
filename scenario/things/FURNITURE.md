@@ -3,10 +3,11 @@
 ## Furniture
 
 Furniture profiles provide common dimensions, weight, and affordances. Place
-instances use the `furniture` column in the `GEOMETRY.md` Items table. Each
-instance has a unique ID and a location in its place. A local Contents entry
+instances use `furniture:<id>` in the `Thing` column of the `GEOMETRY.md` Items table.
+Each instance has a unique ID and a location in its place. A local Contents entry
 can add descriptions or interactions. Anchored furniture stays in place.
-Lifting loose furniture requires carrying capacity.
+Lifting loose furniture requires carrying capacity. A `weapon:<id>` reference
+uses the corresponding profile from `WEAPONS.md`.
 
 | id | name | size_ft | weight_lb | anchored | affordances | weapon |
 |---|---|---:|---:|---|---|---|

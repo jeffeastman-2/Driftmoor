@@ -15,10 +15,34 @@ A cracked iron lantern hangs above the front door on a bent bracket. The glass i
 
 *(Not pickup-able; flavor.)*
 
-### bar_stool
+### bar_stool_1
 *Emoji:* 🪑
 
-One loose, mismatched oak stool stands at the end of the bar, repaired with rope lashings and light enough to lift in a hurry. The other two stools are ordinary oak stools that can also be lifted.
+An oak stool stands at the north end of the bar, light enough to lift in a hurry.
+
+*(Pickup-able.)*
+
+*Weapon:* improvised_stool
+
+*Interactions (DM ground truth):*
+- **pick up / take** → Awkward but sturdy enough to wield or throw as an improvised weapon.
+
+### bar_stool_2
+*Emoji:* 🪑
+
+An oak stool stands in the middle of the bar, light enough to lift in a hurry.
+
+*(Pickup-able.)*
+
+*Weapon:* improvised_stool
+
+*Interactions (DM ground truth):*
+- **pick up / take** → Awkward but sturdy enough to wield or throw as an improvised weapon.
+
+### bar_stool_3
+*Emoji:* 🪑
+
+A oak stool stands at the south end of the bar, repaired with rope lashings and light enough to lift in a hurry.
 
 *(Pickup-able.)*
 

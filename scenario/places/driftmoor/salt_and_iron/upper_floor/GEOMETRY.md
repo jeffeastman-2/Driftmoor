@@ -41,7 +41,7 @@ near the northeast corner.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| bed | 8.931 | 25.726 |  | Bed | bed |
-| writing_table | 17.517 | 28.933 |  | Writing table | table |
+| furniture:bed | 8.931 | 25.726 |  | Bed | furniture:bed |
+| writing_table | 17.517 | 28.933 |  | Writing table | furniture:table |

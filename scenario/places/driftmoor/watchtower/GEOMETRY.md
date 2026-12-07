@@ -55,6 +55,6 @@ platform with views over the town and harbor. Oil lamps at top.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| cot | 13.264 | 12.386 |  | Cot | cot |
+| furniture:cot | 13.264 | 12.386 |  | Cot | furniture:cot |

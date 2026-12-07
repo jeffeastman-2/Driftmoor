@@ -81,10 +81,10 @@ opt-out story). STUDY/HERB_GARDEN stays open via garden_door.
 
 ## Items
 
-| id | x | y | label | furniture |
+| id | x | y | label | Thing |
 |---|---|---|---| --- |
 | obelisk_shard_contained_specimen | 19.943 | 10.819 | Obelisk Shard (Contained Specimen) |  |
-| lab_table | 22.942 | 2.196 | Lab table | table |
-| narrow_bed | 4 | 19 | Narrow bed | bed |
-| bedside_table | 7.243 | 20.649 | Bedside table | table |
-| map_table | 8.149 | 6.365 | Map table | table |
+| lab_table | 22.942 | 2.196 | Lab table | furniture:table |
+| narrow_bed | 4 | 19 | Narrow bed | furniture:bed |
+| bedside_table | 7.243 | 20.649 | Bedside table | furniture:table |
+| map_table | 8.149 | 6.365 | Map table | furniture:table |

@@ -35,16 +35,16 @@ def test_latn_resolves_common_posture_phrasings():
 
 def test_definite_seat_requires_clarification_and_indefinite_seat_uses_nearest():
     cfg = configure_from_place_path("places/driftmoor/rusty_razor")
-    assert "barber_chair_3.25" not in cfg.scene_geometry.landmarks
+    assert "barber_chair_1" not in cfg.scene_geometry.landmarks
     position = (8.0, 6.5, "SHOP")
 
     def seat(text):
         return resolve_seating_target(text, cfg.items, cfg.scene_geometry, position)
 
     target, question = seat("I sit in the chair")
-    assert target is None and question.startswith("Which seat")
+    assert target is None and question.startswith("Ambiguous: Please be more explicit")
     assert seat("I sit in a chair") == ((8.34, 5.574, "SHOP"), None)
-    assert seat("I sit in the Barber Chair 3.25") == ((4.82, 5.588, "SHOP"), None)
+    assert seat("I sit in the Barber Chair 1") == ((4.82, 5.588, "SHOP"), None)
     assert seat("I sit on the floor") == (None, None)
     assert seat("I sit on the potbelly stove")[1] is not None
 
@@ -53,7 +53,7 @@ def test_bar_stools_use_live_thing_position_and_cannot_be_sat_on_while_held():
     from models.space_time import Position
 
     cfg = configure_from_place_path("places/driftmoor/broken_lantern")
-    stools = [cfg.items[iid] for iid in ("bar_stool", "bar_stool_2", "bar_stool_3")]
+    stools = [cfg.items[iid] for iid in ("bar_stool_1", "bar_stool_2", "bar_stool_3")]
     assert all(stool.pickable and stool.weapon is not None for stool in stools)
     from engine.loadout import combat_armor_class
 

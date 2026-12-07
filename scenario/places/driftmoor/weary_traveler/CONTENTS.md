@@ -48,4 +48,4 @@ This table is the authoritative runtime inventory for this place.
 | ale_or_cider | Ale or Cider |  | merchant_stock | martha | 5 cp | mundane | consumable, drinkable, holdable | public |  |
 | bath_service | Bath service |  |  | martha | 2 sp | service |  | public |  |
 | laundry_weary_traveler | Laundry |  |  | martha | 1 sp | service |  | public |  |
-| storage_shed_overflow_per_night | Storage shed overflow (per night) |  | merchant_stock | martha | 2 sp | mundane | consumable, edible, holdable | public |  |
+| storage_shed_overflow_per_night | Storage shed overflow (per night) |  |  | martha | 2 sp | service |  | public |  |

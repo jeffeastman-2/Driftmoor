@@ -52,7 +52,7 @@ corner. Front window displays shoes. Workbench and tools in the back.
 
 ## Items
 
-| id | x | y | z | label | furniture |
+| id | x | y | z | label | Thing |
 |---|---|---|---|---|---|
-| stool | 2.495 | 10.825 |  | Stool | stool |
-| fitting_chair | 8.007 | 3.999 |  | Fitting chair | chair |
+| furniture:stool | 2.495 | 10.825 |  | Stool | furniture:stool |
+| fitting_chair | 8.007 | 3.999 |  | Fitting chair | furniture:chair |
