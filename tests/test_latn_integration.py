@@ -330,3 +330,37 @@ def test_room_requests_quote_lodging_and_legacy_lodging_is_excluded_from_food():
     assert latn_integration.resolve_query("do you have any food", {}, {}, "", entries) == (
         "Food available: Lamb Stew (2 sp)."
     )
+
+
+def test_surface_pp_filters_grounded_noun_phrase():
+    from engine.latn import use_spatial_policy
+    from engine.latn_adapter import DriftmoorSurfacePolicy
+    from engine.manipulation import place_on_surface, resolve_surface_pickup
+    from models.space_time import Position
+    from models.thing import SUPPORTS_ITEMS, Thing
+
+    table_2 = Thing("table_2", label="Table 2", position=Position(1, 1), zone="BAR",
+                    surface_height_ft=3, affordances={SUPPORTS_ITEMS})
+    table_4 = Thing("table_4", label="Table 4", position=Position(3, 1), zone="BAR",
+                    surface_height_ft=3, affordances={SUPPORTS_ITEMS})
+    on_table = Thing("dagger_on", label="Dagger", pickable=True)
+    on_floor = Thing("dagger_off", label="Dagger", zone="BAR",
+                     position=Position(3, 1), pickable=True)
+    place_on_surface(on_table, table_2)
+    items = {thing.id: thing for thing in (table_2, table_4, on_table, on_floor)}
+    lexicon, adapter = latn_integration.build_context(items, {}, "BAR")
+
+    with use_lexicon(lexicon), use_spatial_policy(DriftmoorSurfacePolicy()):
+        result = LATNLayerExecutor(adapter).execute_layer3("the dagger on table 2")
+    attached = {
+        hypothesis.tokens[0].phrase.printString()
+        for hypothesis in result.hypotheses
+        if len(hypothesis.tokens) == 1
+        and hypothesis.tokens[0].isa("NP")
+        and hypothesis.tokens[0].phrase.prepositions
+    }
+    assert attached == {"<dagger_on > (on <table_2 >)"}
+    assert resolve_surface_pickup("pick up the dagger on table 2", items, (1, 1)) == (on_table, None)
+    assert resolve_surface_pickup("pick up the dagger on table 4", items, (1, 1)) == (
+        None, "There is no matching item to pick up on Table 4.",
+    )

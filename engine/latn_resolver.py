@@ -386,6 +386,35 @@ def _parse_predicate_vps(intent_text: str, *, lexicon, adapter):
         yield from _predicate_vps(sp)
 
 
+def resolve_pickup_on_surface(intent_text, surface, *, lexicon, adapter):
+    """Read the pickup object from an NP with a grounded surface modifier."""
+    from engine.latn import use_spatial_policy
+    from engine.latn_adapter import DriftmoorSurfacePolicy
+    from engine.manipulation import is_on_surface
+
+    candidates = {}
+    with use_spatial_policy(DriftmoorSurfacePolicy()):
+        for vp in _parse_predicate_vps(intent_text, lexicon=lexicon, adapter=adapter):
+            np = vp.noun_phrase
+            if not _vp_isa(vp, "take") or np is None:
+                continue
+            for pp in getattr(np, "prepositions", ()) or ():
+                if not pp.vector.isa("surface_on"):
+                    continue
+                targets = (pp.noun_phrase.grounding or {}).get("scene_objects", ())
+                if not any(getattr(target, "item", None) is surface for target in targets):
+                    continue
+                grounded = (np.grounding or {}).get("scene_objects", ())
+                grounded_ids = {obj.entity_id for obj in grounded}
+                for score, entity in _entities_of_kind(adapter.resolve_noun_phrase(np), "item"):
+                    item = entity.item
+                    if entity.entity_id in grounded_ids and item.pickable and is_on_surface(item, surface):
+                        candidates[item.id] = (score, entity)
+
+    winner = _unique_winner(list(candidates.values()))
+    return winner.item if winner is not None else None
+
+
 def split_surface_pickup_then_move(intent_text, *, lexicon, adapter):
     """Find a take–move sequence using LATN conjunctions and clause parses."""
     from engine.latn import LATNLayerExecutor, use_lexicon

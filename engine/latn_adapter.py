@@ -169,6 +169,22 @@ class _CatalogEntity:
         return "catalog"
 
 
+class DriftmoorSurfacePolicy:
+    """Validate item-on-surface modifiers using live placement state."""
+
+    def applies_to(self, pp_vector) -> bool:
+        return pp_vector.isa("surface_on")
+
+    def validate(self, pp_vector, obj1, obj2) -> bool:
+        from engine.manipulation import is_on_surface
+
+        return (
+            self.applies_to(pp_vector)
+            and isinstance(obj1, _ItemEntity) and isinstance(obj2, _ItemEntity)
+            and is_on_surface(obj1.item, obj2.item)
+        )
+
+
 class DriftmoorSceneAdapter:
     def __init__(
         self,

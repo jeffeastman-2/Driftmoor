@@ -284,6 +284,20 @@ def _surface_position(surface):
     return Position(pos.x, pos.y, pos.z + surface.surface_height_ft)
 
 
+def is_on_surface(thing, surface) -> bool:
+    """Check the same world state that placement writes."""
+    from models.thing import CONSUMED
+
+    return (
+        thing is not surface and surface.position is not None
+        and SUPPORTS_ITEMS in surface.affordances and not surface.holder
+        and surface.carry.location != CONSUMED and not thing.holder
+        and thing.carry.location != CONSUMED
+        and thing.position == _surface_position(surface)
+        and (thing.zone or "").casefold() == (surface.zone or "").casefold()
+    )
+
+
 def place_on_surface(thing, surface) -> None:
     thing.position = _surface_position(surface)
     thing.zone = surface.zone
@@ -304,7 +318,6 @@ def split_surface_pickup_then_move(intent_text, items):
 def resolve_surface_pickup(intent_text, items, actor_pos):
     """Ground a pickup to Things actually placed on the named surface."""
     from engine.verb_resolver import _match_item, detect_transfer_verb
-    from models.thing import CONSUMED
 
     text = split_surface_pickup_then_move(intent_text, items)[0].strip()
     if detect_transfer_verb(text) != "take":
@@ -327,14 +340,18 @@ def resolve_surface_pickup(intent_text, items, actor_pos):
     if error:
         return None, error
 
-    top = _surface_position(surface)
-    candidates = {
-        item.id: item for item in (items or {}).values()
-        if item.pickable and not item.holder and item.carry.location != CONSUMED
-        and item.position == top
-        and (item.zone or "").casefold() == (surface.zone or "").casefold()
-    }
-    item = _match_item(text[:match.start()], candidates, None)
+    if match["prep"].casefold() == "on":
+        from engine.latn_integration import build_context
+        from engine.latn_resolver import resolve_pickup_on_surface
+
+        lexicon, adapter = build_context(items, {}, "")
+        item = resolve_pickup_on_surface(text, surface, lexicon=lexicon, adapter=adapter)
+    else:
+        candidates = {
+            item.id: item for item in (items or {}).values()
+            if item.pickable and is_on_surface(item, surface)
+        }
+        item = _match_item(text[:match.start()], candidates, None)
     if item is None:
         return None, f"There is no matching item to pick up on {surface.label or surface.id}."
     return item, None

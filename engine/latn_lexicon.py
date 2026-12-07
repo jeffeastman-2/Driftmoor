@@ -492,6 +492,11 @@ def build_driftmoor_lexicon(characters: Iterable = (), items: Iterable = (),
     # so inventory questions retain the possess semantic without changing its
     # grammatical verb role.
     base["have"] = _vf("verb", possess=1.0)
+    base["on"] = _vf("prep", surface_on=1.0)
+    # Keep compound relations intact even where Driftmoor has no world policy
+    # for them yet.
+    for preposition in ("out of", "on top of", "inside of", "in front of", "next to", "across from"):
+        base[preposition] = _vf("prep")
     rpg = _build_rpg_layer()
     world = _build_world_layer(characters, items, places, zones, landmarks, venues, catalog)
     # ChainMap lookup is first-wins; we want function/action backbone to take
