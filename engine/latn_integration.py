@@ -274,7 +274,7 @@ def resolve_response(intent_text, characters, actor_zone):
 
 
 def resolve_venue_transition(intent_text, characters, actor_zone, venues,
-                             scene_geometry=None):
+                             scene_geometry=None, *, standalone=False):
     """LATN venue-transition resolution. Returns ``("enter", scene_name)`` when
     an enter intent grounds a unique child venue, ``("leave", None)`` for an
     exit intent, or ``None`` (not a crossing intent, or the venue name grounded
@@ -284,7 +284,7 @@ def resolve_venue_transition(intent_text, characters, actor_zone, venues,
     lexicon, adapter = build_context(
         {}, characters or {}, actor_zone or "", scene_geometry, venues=venues)
     res = latn_resolver.resolve_venue_action(
-        intent_text or "", lexicon=lexicon, adapter=adapter)
+        intent_text or "", lexicon=lexicon, adapter=adapter, standalone=standalone)
     if res is None:
         return None
     kind, ent = res

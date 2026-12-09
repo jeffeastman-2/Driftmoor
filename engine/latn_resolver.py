@@ -574,6 +574,30 @@ def _destination_vectors(vp) -> Optional[List[Tuple[float, float, float]]]:
     return list(vectors) if vectors else None
 
 
+def is_plain_coordinate_move(intent_text: str) -> bool:
+    """Recognize a standalone first-person move with only literal waypoints."""
+    from engine.latn import LATNLayerExecutor, use_lexicon
+
+    with use_lexicon(_default_action_lexicon()):
+        result = LATNLayerExecutor(None).execute_layer1(intent_text)
+    if not result.hypotheses:
+        return False
+    tokens = result.hypotheses[0].tokens
+    if tokens and tokens[-1].word in {".", "!"}:
+        tokens = tokens[:-1]
+    if tokens and tokens[0].isa("first_person") and tokens[0].isa("singular"):
+        tokens = tokens[1:]
+    if not tokens or not _vec_isa(tokens[0], *_MOVEMENT_VERBS):
+        return False
+    tokens = tokens[1:]
+    if tokens and tokens[0].word.casefold() == "to" and tokens[0].isa("prep"):
+        tokens = tokens[1:]
+    return bool(tokens) and len(tokens) % 2 == 1 and all(
+        token.isa("literal" if index % 2 == 0 else "comma")
+        for index, token in enumerate(tokens)
+    )
+
+
 def resolve_movement_waypoints(
     intent_text: str, *, lexicon, adapter
 ) -> Optional[List[Tuple[float, float, float]]]:
@@ -614,7 +638,7 @@ def resolve_literal_destination(
     return None
 
 
-def resolve_venue_action(intent_text: str, *, lexicon, adapter):
+def resolve_venue_action(intent_text: str, *, lexicon, adapter, standalone=False):
     """Detect a venue-crossing intent and ground its target.
 
     Returns ``("enter", venue_entity_or_None)`` when a predicate verb ``isa
@@ -629,13 +653,29 @@ def resolve_venue_action(intent_text: str, *, lexicon, adapter):
         use_sp_policy, PermissiveSPPolicy,
     )
     executor = LATNLayerExecutor(adapter)
+    text = (intent_text or "").strip()
+    if standalone and text.endswith((".", "!")):
+        text = text[:-1]
     with use_lexicon(lexicon), use_vp_policy(PermissiveVPPolicy()), \
             use_sp_policy(PermissiveSPPolicy()):
-        result = executor.execute_layer5(intent_text or "")
-    for sp in (getattr(result, "sentence_phrases", None) or []):
+        result = executor.execute_layer5(text)
+    sentences = result.sentence_phrases
+    if standalone:
+        sentences = [
+            hypothesis.tokens[0].phrase for hypothesis in result.hypotheses
+            if len(hypothesis.tokens) == 1 and hypothesis.tokens[0].isa("SP")
+        ]
+    for sp in sentences:
+        if standalone and (
+            len(_predicate_vps(sp)) != 1
+            or (sp.subject is not None and (
+                not sp.subject.vector.isa("first_person") or sp.subject.prepositions
+            ))
+        ):
+            continue
         for vp in _predicate_vps(sp):
             vec = getattr(vp, "vector", None)
-            if vec is None:
+            if vec is None or (standalone and vec.isa("neg")):
                 continue
             if vec.isa("leave"):
                 return ("leave", None)

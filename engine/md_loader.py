@@ -1154,6 +1154,28 @@ def _scene_config_record(path: Path) -> dict:
     return record if record is not None else parse_scene_config_record(_load(path))
 
 
+def _geometry_prompt_summary(data: dict) -> str:
+    """Render imported geometry compactly for adjudication prompts."""
+    lines = [f"{data['name']} ({data['width']:g} × {data['height']:g} ft)"]
+    for heading, entries in (
+        ("Zones", {name: zone["vertices"] for name, zone in data["zones"].items()}),
+        ("Landmarks", data["landmarks"]),
+        ("Connections", data["connections"]),
+    ):
+        if entries:
+            lines.append(heading)
+        for name, value in entries.items():
+            if isinstance(value, dict):
+                value = [value[axis] for axis in ("x", "y", "z")]
+            lines.append(f"- {name}: {json.dumps(value, separators=(',', ':'))}")
+    if data["impassable"]:
+        lines.append("Movement is constrained by engine-checked walls and impassable terrain.")
+    for boundary in data["boundaries"]:
+        blocked = ", ".join(boundary["blocks"])
+        lines.append(f"- Boundary {boundary['name']} blocks {blocked}: {boundary['effect']}")
+    return "\n".join(lines)
+
+
 def configure_from_md(
     config_path: Path,
     game_time: GameTime | None = None,
@@ -1220,7 +1242,7 @@ def configure_from_md(
     if geometry_file:
         geo_path = ROOT / geometry_file
         geometry_data = read_authored_record(geo_path, "geometry")
-        geometry_summary = json.dumps(geometry_data, indent=2) if geometry_data is not None else _load(geo_path)
+        geometry_summary = _geometry_prompt_summary(geometry_data) if geometry_data is not None else _load(geo_path)
         if authored_document_exists(geo_path):
             scene_geometry = load_geometry(geo_path)
         else:

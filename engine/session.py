@@ -2186,6 +2186,8 @@ def _driftmoor_enter_doorway(
     actor_zone: str,
     scene_geometry: "SceneGeometry | None",
     actor_position: Optional[tuple] = None,
+    *,
+    target_scene: str | None = None,
 ) -> Optional[tuple[str, tuple[float, float, str]]]:
     """For an "enter <child>" intent, return ``(target_scene, (x, y, zone))`` of
     the child venue's authored doorway in the current scene, so the turn loop can
@@ -2193,8 +2195,9 @@ def _driftmoor_enter_doorway(
     arrival. Returns None when the intent isn't a doorway-gated entry — an exit,
     a non-Driftmoor scene, or a child with no authored doorway (those keep the
     legacy immediate transition)."""
-    target_scene = _infer_driftmoor_venue_transition(
-        intent_text, current_place_path, actor_zone, actor_position)
+    if target_scene is None:
+        target_scene = _infer_driftmoor_venue_transition(
+            intent_text, current_place_path, actor_zone, actor_position)
     if target_scene is None:
         return None
     # Only explicit outgoing venue connections are doorway-gated; exits back
@@ -6419,15 +6422,14 @@ async def _player_roles_via_transport(
             turn=context.turn,
             text=inbound,
         )
-        output = await turn_cycle.player_right_from_intent(context, intent)
         spoken_text, action_text = _split_transport_utterance(inbound)
-        # The human player's words are authoritative: only speak what they
-        # actually quoted. Never let the model invent dialogue for a human.
-        output.spoken = spoken_text or ""
-        # The transport parser, not Player-Right, owns a human's action text.
-        # In particular, speech-only input must clear any action the model
-        # inferred from the same words.
-        output.action = action_text or ""
+        # The human supplies both fields. Send them straight to adjudication.
+        output = CharacterOutput(
+            character_id=context.character_id,
+            turn=context.turn,
+            spoken=spoken_text or "",
+            action=action_text or "",
+        )
         if transport == "web":
             # Turn consumed — the browser will disable its input until the next
             # prompt (and this clears the reload-safe flag on the server too).
@@ -7710,7 +7712,40 @@ async def iter_session(
                     # No valid target — fall through to DM-Left
                     use_resolver = False
 
-            if not use_resolver and not used_spell_resolver:
+            from engine.latn_resolver import is_plain_coordinate_move
+
+            local_movement = (
+                not in_combat
+                and not use_resolver
+                and not used_spell_resolver
+                and scene_geometry is not None
+                and (cs.player_transport or "").strip().lower() in {"web", "telegram"}
+                and not output.spoken
+            )
+            engine_coordinate_move = (
+                local_movement and is_plain_coordinate_move(intent.intent)
+                and bool(_infer_coordinate_waypoints(intent.intent, scene_geometry))
+            )
+            engine_entry = None
+            if (
+                local_movement and not engine_coordinate_move and scene_geometry.place_path
+                and (scene_owner_id is None or character_id == scene_owner_id)
+            ):
+                from engine.latn_integration import resolve_venue_transition
+
+                place = scene_geometry.place_path
+                zone = _ap[2] if _ap else ""
+                crossing = resolve_venue_transition(
+                    intent.intent, {}, zone, _driftmoor_child_venues(place), standalone=True,
+                )
+                if crossing and crossing[0] == "enter" and crossing[1]:
+                    engine_entry = _driftmoor_enter_doorway(
+                        intent.intent, place, zone, scene_geometry, _ap, target_scene=crossing[1],
+                    )
+            if engine_coordinate_move or engine_entry:
+                adjudication = Adjudication(character_id, turn_num, approved=True)
+                attack_log = []
+            elif not use_resolver and not used_spell_resolver:
                 _adjudication = await turn_cycle.dm_adjudicate(
                     output=output,
                     game_state_summary=turn_game_state,
@@ -7820,8 +7855,8 @@ async def iter_session(
             # doorway once; force it as this turn's movement target so the actor
             # heads there (clamped), and reuse it below to gate the crossing on
             # arrival. None for exits / non-venue intents, which are unchanged.
-            _enter_info = None
-            if scene_geometry is not None and intent.intent:
+            _enter_info = engine_entry
+            if _enter_info is None and scene_geometry is not None and intent.intent:
                 _enter_info = _driftmoor_enter_doorway(
                     intent.intent,
                     getattr(scene_geometry, "place_path", "") or "",
@@ -8836,6 +8871,21 @@ async def iter_session(
                     )
 
             engine_message = _posture_denied or drop_denied or pickup_denied or throw_message
+            if engine_entry and follows_scene and not engine_message:
+                label = _venue_label.title()
+                if _venue_dist <= _DOORWAY_ARRIVAL_FT:
+                    engine_message = f"You enter the {label}."
+                else:
+                    engine_message = f"You approach the {label}. The doorway is {_venue_dist:.0f} ft away."
+            if engine_coordinate_move and not engine_message:
+                arrived = adjudication.new_position
+                if arrived is not None and (_ap is None or arrived[:2] != _ap[:2]):
+                    x, y, zone = arrived
+                    location = zone.replace("_", " ").title()
+                    engine_message = f"You move to [{x:g},{y:g}]"
+                    engine_message += f" in {location}." if location else "."
+                else:
+                    engine_message = adjudication.notes or "You stay where you are."
             if engine_message:
                 # This is an engine response to the player's command. Send it
                 # through the normal result stream without asking the narrator
@@ -8861,8 +8911,10 @@ async def iter_session(
                 _cur_zone = current_positions.get(character_id, (0.0, 0.0, ""))[2]
                 _source_scene = Path(_cur_place).name if _cur_place else ""
                 _debug_target = _debug_travel_target
-                _target_scene = _debug_target or _infer_driftmoor_venue_transition(
-                    intent.intent or "", _cur_place, _cur_zone,
+                _target_scene = _debug_target or (
+                    engine_entry[0] if engine_entry else _infer_driftmoor_venue_transition(
+                        intent.intent or "", _cur_place, _cur_zone,
+                    )
                 )
                 # A plain move (no "enter" phrase at all) that lands the actor
                 # in an ordinary-room gateway zone — the tavern's meeting room

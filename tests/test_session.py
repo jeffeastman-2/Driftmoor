@@ -4422,3 +4422,58 @@ def test_dagger_on_a_table_question_checks_world_placement(placement):
         assert answer == "Yes. The dagger is on Table 4."
     else:
         assert answer is not None and answer.startswith("No.")
+
+
+def test_human_move_and_venue_entry_do_not_wait_for_models(aeliana_session):
+    from engine import web_transport
+    from engine.dm_agent import DMLeft, DMRight
+    from engine.md_loader import configure_from_md
+    from engine.player_router import PlayerRight
+    from web_play import handle_input
+
+    cfg = configure_from_md(Path("scenes/driftmoor.md"))
+    aeliana_session.player_transport = "web"
+
+    async def model_call(*_args):
+        pytest.fail("A grounded move or venue entry must complete without a model")
+
+    async def play():
+        player = aeliana_session.character.id
+        web_transport.reset(player)
+        transitions = []
+        game = asyncio.create_task(run_session(
+            {player: aeliana_session},
+            {player: RoleSet(
+                player_right=PlayerRight(call_llm=model_call),
+                dm_left=DMLeft(call_llm=model_call),
+                dm_right=DMRight(call_llm=model_call),
+            )},
+            num_turns=2, scene_geometry=cfg.scene_geometry, items=cfg.items,
+            initial_positions={player: (406, 341, "TOWN_COMMON")},
+            on_scene_transition=lambda name, _cfg: transitions.append(name),
+        ))
+        async with asyncio.timeout(5):
+            for command in ("I move to [463,343]", "I enter the weary traveler"):
+                while not web_transport.is_awaiting(player):
+                    if game.done():
+                        await game
+                    await asyncio.sleep(0)
+
+                async def request_json():
+                    return {"text": command}
+
+                prompt_generation = web_transport.awaiting_generation(player)
+                response = await handle_input(SimpleNamespace(
+                    app={"player": player}, json=request_json,
+                ))
+                assert response.status == 200
+                while web_transport.awaiting_generation(player) == prompt_generation and not game.done():
+                    await asyncio.sleep(0)
+            result = await game
+        first, second = [turn.character_results[0] for turn in result.turns]
+        assert first.adjudication.new_position[:2] == (463, 343)
+        assert first.narration.prose == "You move to [463,343] in Town Common."
+        assert second.narration.prose == "You enter the Weary Traveler."
+        assert transitions == ["weary_traveler"]
+
+    asyncio.run(play())
