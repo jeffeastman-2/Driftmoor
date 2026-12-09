@@ -19,13 +19,34 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Iterable, Iterator
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCENARIO_ROOT = REPO_ROOT / "scenario"
 SCENES_ROOT = REPO_ROOT / "scenes"
 SCHEMA_VERSION = 2
+
+
+_ITEM_CATALOGS = {
+    f"scenario/things/{name}.md": name.lower()
+    for name in ("WEAPONS", "ARMOR", "GEAR", "CONSUMABLES", "CONTAINERS", "FURNITURE")
+}
+
+
+def _import_item_catalog(db, kind: str, text: str) -> None:
+    from engine.consumable_loader import _parse_table
+
+    rows = _parse_table(text)
+    db.executemany(
+        "INSERT INTO item_catalog_entries (catalog, type_id, name, properties_json) "
+        "VALUES (?, ?, ?, ?)",
+        (
+            (kind, row["id"], row.get("name") or row["id"],
+             json.dumps({key: value for key, value in row.items() if key not in {"id", "name"}}))
+            for row in rows if row.get("id")
+        ),
+    )
 
 
 def _world_db_path() -> Path:
@@ -88,6 +109,9 @@ class WorldDatabase:
                 for path in authored_paths:
                     relative = path.relative_to(REPO_ROOT).as_posix()
                     content = path.read_text(encoding="utf-8")
+                    if relative in _ITEM_CATALOGS:
+                        _import_item_catalog(db, _ITEM_CATALOGS[relative], content)
+                        continue
                     digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
                     db.execute(
                         """INSERT OR REPLACE INTO authored_documents
@@ -102,6 +126,102 @@ class WorldDatabase:
                 db.execute(
                     "INSERT INTO world_meta(key, value) VALUES (?, ?)",
                     ("authored_document_count", str(len(authored_paths))),
+                )
+
+            # Older worlds already contain the original catalog imports.
+            # Convert those snapshots in place so resume keeps their authored version.
+            for path, kind in _ITEM_CATALOGS.items():
+                document = db.execute(
+                    "SELECT content FROM authored_documents WHERE path = ?", (path,),
+                ).fetchone()
+                if document:
+                    _import_item_catalog(db, kind, document["content"])
+                    db.execute("DELETE FROM authored_documents WHERE path = ?", (path,))
+
+            db.execute(
+                """INSERT OR IGNORE INTO item_instances
+                   (item_id, place_id, zone, holder_id, x, y, z, state_json, updated_at)
+                   SELECT entity_id, place_id, json_extract(state_json, '$.zone'),
+                          json_extract(state_json, '$.holder'), json_extract(state_json, '$.x'),
+                          json_extract(state_json, '$.y'), json_extract(state_json, '$.z'),
+                          state_json, updated_at
+                   FROM world_state WHERE entity_type = 'item'"""
+            )
+            db.execute("DELETE FROM world_state WHERE entity_type = 'item'")
+
+            placements_imported = db.execute(
+                "SELECT 1 FROM world_meta WHERE key = 'item_placements_imported_at'"
+            ).fetchone()
+            if not placements_imported:
+                self._import_item_placements(db)
+                db.execute(
+                    "INSERT INTO world_meta (key, value) VALUES ('item_placements_imported_at', ?)",
+                    (_utc_now(),),
+                )
+
+            definitions_imported = db.execute(
+                "SELECT 1 FROM world_meta WHERE key = 'item_definitions_imported_at'"
+            ).fetchone()
+            if not definitions_imported:
+                self._import_item_definitions(db)
+                db.execute(
+                    "INSERT INTO world_meta (key, value) VALUES ('item_definitions_imported_at', ?)",
+                    (_utc_now(),),
+                )
+
+            parsed_content = db.execute(
+                "SELECT 1 FROM world_meta WHERE key = 'geometry_records_imported_at'"
+            ).fetchone()
+            if not parsed_content:
+                self._import_parsed_geometry(db)
+                db.execute(
+                    "INSERT INTO world_meta (key, value) VALUES ('geometry_records_imported_at', ?)",
+                    (_utc_now(),),
+                )
+
+            if not db.execute(
+                "SELECT 1 FROM world_meta WHERE key = 'place_records_imported_at'"
+            ).fetchone():
+                self._import_parsed_places(db)
+                db.execute(
+                    "INSERT INTO world_meta (key, value) VALUES ('place_records_imported_at', ?)",
+                    (_utc_now(),),
+                )
+
+            if not db.execute(
+                "SELECT 1 FROM world_meta WHERE key = 'scene_configs_imported_at'"
+            ).fetchone():
+                self._import_scene_configs(db)
+                db.execute(
+                    "INSERT INTO world_meta (key, value) VALUES ('scene_configs_imported_at', ?)",
+                    (_utc_now(),),
+                )
+
+            if not db.execute(
+                "SELECT 1 FROM world_meta WHERE key = 'actor_records_imported_at'"
+            ).fetchone():
+                self._import_actor_inputs(db)
+                db.execute(
+                    "INSERT INTO world_meta (key, value) VALUES ('actor_records_imported_at', ?)",
+                    (_utc_now(),),
+                )
+
+            if not db.execute(
+                "SELECT 1 FROM world_meta WHERE key = 'puzzle_records_imported_at'"
+            ).fetchone():
+                self._import_puzzle_specs(db)
+                db.execute(
+                    "INSERT INTO world_meta (key, value) VALUES ('puzzle_records_imported_at', ?)",
+                    (_utc_now(),),
+                )
+
+            if not db.execute(
+                "SELECT 1 FROM world_meta WHERE key = 'shop_and_visual_records_imported_at'"
+            ).fetchone():
+                self._import_stock_and_artwork(db)
+                db.execute(
+                    "INSERT INTO world_meta (key, value) VALUES ('shop_and_visual_records_imported_at', ?)",
+                    (_utc_now(),),
                 )
 
             structured = db.execute(
@@ -121,6 +241,158 @@ class WorldDatabase:
             if root.is_dir():
                 paths.extend(path for path in root.rglob("*.md") if path.is_file())
         return sorted(set(paths), key=lambda path: path.relative_to(REPO_ROOT).as_posix())
+
+    @staticmethod
+    def _import_item_placements(db: sqlite3.Connection) -> None:
+        from models.contents_loader import _parse_geometry_items_table
+
+        documents = db.execute(
+            "SELECT path, content FROM authored_documents WHERE path LIKE '%/GEOMETRY.md'"
+        ).fetchall()
+        db.executemany(
+            """INSERT INTO authored_item_placements
+               (geometry_key, item_id, x, y, z, label, type_reference)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (
+                (doc["path"], item_id, row["x"], row["y"], row["z"], row["label"], row["thing"])
+                for doc in documents
+                for item_id, row in _parse_geometry_items_table(doc["content"]).items()
+            ),
+        )
+
+    @staticmethod
+    def _import_item_definitions(db: sqlite3.Connection) -> None:
+        from dataclasses import asdict
+        from models.contents_loader import parse_contents_md, parse_zone_md
+
+        documents = db.execute(
+            """SELECT path, content FROM authored_documents
+               WHERE path LIKE 'scenario/places/%/CONTENTS.md'
+                  OR path LIKE 'scenario/places/%/zones/%.md'"""
+        ).fetchall()
+        for doc in documents:
+            source = doc["path"]
+            text = doc["content"]
+            items = (parse_contents_md(text)["items"]
+                     if source.endswith("/CONTENTS.md") else parse_zone_md(text))
+            for item_id, item in items.items():
+                fields = asdict(item)
+                fields.pop("raw", None)
+                fields["affordances"] = sorted(fields["affordances"])
+                fields["discovered_by"] = sorted(fields["discovered_by"])
+                db.execute(
+                    """INSERT INTO authored_item_definitions (source_key, item_id, definition)
+                       VALUES (?, ?, ?)""",
+                    (source, item_id, json.dumps(fields)),
+                )
+
+    @staticmethod
+    def _import_parsed_geometry(db: sqlite3.Connection) -> None:
+        from engine.map_renderer import parse_geometry
+        from models.geometry_loader import geometry_import_record
+
+        documents = db.execute(
+            "SELECT path, content FROM authored_documents WHERE path LIKE '%/GEOMETRY.md'"
+        ).fetchall()
+        for doc in documents:
+            geometry = geometry_import_record(doc["content"])
+            map_data = parse_geometry(doc["content"])
+            for field in ("reveal_on_entry", "reveal_layout"):
+                map_data[field] = sorted(map_data[field])
+            db.executemany(
+                "INSERT INTO authored_records (source_key, record_kind, data_json) VALUES (?, ?, ?)",
+                (
+                    (doc["path"], kind, json.dumps(data))
+                    for kind, data in (("geometry", geometry), ("map", map_data))
+                ),
+            )
+
+    @staticmethod
+    def _import_parsed_places(db: sqlite3.Connection) -> None:
+        from models.place_loader import parse_place_md
+
+        documents = db.execute(
+            "SELECT path, content FROM authored_documents WHERE path LIKE '%/PLACE.md'"
+        ).fetchall()
+        db.executemany(
+            "INSERT INTO authored_records (source_key, record_kind, data_json) VALUES (?, 'place', ?)",
+            ((doc["path"], json.dumps(parse_place_md(doc["content"]))) for doc in documents),
+        )
+
+    @staticmethod
+    def _import_scene_configs(db: sqlite3.Connection) -> None:
+        from engine.md_loader import parse_scene_config_record
+
+        documents = {
+            row["path"]: row["content"]
+            for row in db.execute("SELECT path, content FROM authored_documents")
+        }
+
+        def load_text(path: Path) -> str:
+            return documents.get(_repo_relative(path), "").strip()
+
+        db.executemany(
+            "INSERT INTO authored_records (source_key, record_kind, data_json) VALUES (?, 'scene_config', ?)",
+            (
+                (source, json.dumps(parse_scene_config_record(text, load_text=load_text)))
+                for source, text in documents.items()
+                if source.startswith("scenes/") or source.endswith("/PLACE.md")
+            ),
+        )
+
+    @staticmethod
+    def _import_actor_inputs(db: sqlite3.Connection) -> None:
+        from engine.md_loader import parse_actor_record
+
+        documents = db.execute(
+            """SELECT path, content FROM authored_documents
+               WHERE path LIKE '%/IDENTITY.md' OR path LIKE '%/CREATURE.md'
+                  OR path LIKE '%/SOUL.md'"""
+        ).fetchall()
+        db.executemany(
+            "INSERT INTO authored_records (source_key, record_kind, data_json) VALUES (?, ?, ?)",
+            (
+                (doc["path"], kind, json.dumps(parse_actor_record(doc["content"], kind)))
+                for doc in documents
+                for kind in (Path(doc["path"]).stem.lower(),)
+            ),
+        )
+
+    @staticmethod
+    def _import_puzzle_specs(db: sqlite3.Connection) -> None:
+        from dataclasses import asdict
+        from models.contents_loader import parse_puzzles
+
+        documents = db.execute(
+            """SELECT path, content FROM authored_documents
+               WHERE path LIKE '%/CONTENTS.md' OR path LIKE '%/zones/%.md'"""
+        ).fetchall()
+        db.executemany(
+            "INSERT INTO authored_records (source_key, record_kind, data_json) VALUES (?, 'puzzles', ?)",
+            (
+                (doc["path"], json.dumps({key: asdict(spec) for key, spec in parse_puzzles(doc["content"]).items()}))
+                for doc in documents
+            ),
+        )
+
+    @staticmethod
+    def _import_stock_and_artwork(db: sqlite3.Connection) -> None:
+        from engine.map_renderer import parse_visual_overlays
+        from models.place_thing_loader import parse_shop_stock
+
+        documents = db.execute(
+            """SELECT path, content FROM authored_documents
+               WHERE path LIKE '%/CONTENTS.md' OR path LIKE '%/VISUALS.md'"""
+        ).fetchall()
+        for doc in documents:
+            if doc["path"].endswith("/VISUALS.md"):
+                kind, data = "visual_overlays", parse_visual_overlays(doc["content"])
+            else:
+                kind, data = "shop_stock", parse_shop_stock(doc["content"])
+            db.execute(
+                "INSERT INTO authored_records (source_key, record_kind, data_json) VALUES (?, ?, ?)",
+                (doc["path"], kind, json.dumps(data)),
+            )
 
     def _import_structured_content(self, db: sqlite3.Connection) -> None:
         """Populate the first typed actor/place records from the DB's source texts."""
@@ -610,6 +882,52 @@ class WorldDatabase:
                 imported_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS item_catalog_entries (
+                catalog TEXT NOT NULL,
+                type_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                properties_json TEXT NOT NULL,
+                PRIMARY KEY (catalog, type_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS authored_records (
+                source_key TEXT NOT NULL,
+                record_kind TEXT NOT NULL,
+                data_json TEXT NOT NULL,
+                PRIMARY KEY (source_key, record_kind)
+            );
+
+            CREATE TABLE IF NOT EXISTS authored_item_definitions (
+                source_key TEXT NOT NULL,
+                item_id TEXT NOT NULL,
+                definition TEXT NOT NULL,
+                PRIMARY KEY (source_key, item_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS authored_item_placements (
+                geometry_key TEXT NOT NULL,
+                item_id TEXT NOT NULL,
+                x REAL NOT NULL,
+                y REAL NOT NULL,
+                z REAL NOT NULL,
+                label TEXT NOT NULL,
+                type_reference TEXT NOT NULL,
+                PRIMARY KEY (geometry_key, item_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS item_instances (
+                item_id TEXT PRIMARY KEY,
+                place_id TEXT NOT NULL,
+                zone TEXT,
+                holder_id TEXT,
+                x REAL,
+                y REAL,
+                z REAL,
+                state_json TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS item_instances_place_idx ON item_instances(place_id);
+
             CREATE TABLE IF NOT EXISTS world_state (
                 entity_type TEXT NOT NULL,
                 entity_id TEXT NOT NULL,
@@ -620,6 +938,15 @@ class WorldDatabase:
             );
             CREATE INDEX IF NOT EXISTS world_state_place_idx
                 ON world_state(place_id, entity_type);
+
+            CREATE TABLE IF NOT EXISTS session_turns (
+                checkpoint_dir TEXT NOT NULL,
+                turn INTEGER NOT NULL,
+                place_id TEXT NOT NULL,
+                turn_data TEXT NOT NULL,
+                saved_at TEXT NOT NULL,
+                PRIMARY KEY (checkpoint_dir, turn)
+            );
 
             CREATE TABLE IF NOT EXISTS world_events (
                 event_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -959,44 +1286,61 @@ class WorldDatabase:
 
     def get_state(self, entity_type: str, entity_id: str) -> dict | None:
         with self.connect() as db:
-            row = db.execute(
-                """SELECT state_json FROM world_state
-                   WHERE entity_type = ? AND entity_id = ?""",
-                (entity_type, entity_id),
-            ).fetchone()
+            if entity_type == "item":
+                row = db.execute(
+                    "SELECT state_json FROM item_instances WHERE item_id = ?", (entity_id,),
+                ).fetchone()
+            else:
+                row = db.execute(
+                    "SELECT state_json FROM world_state WHERE entity_type = ? AND entity_id = ?",
+                    (entity_type, entity_id),
+                ).fetchone()
         return json.loads(row["state_json"]) if row else None
 
     def state_rows(self, place_id: str, entity_type: str | None = None) -> list[dict]:
-        query = """SELECT entity_type, entity_id, place_id, state_json
-                   FROM world_state WHERE place_id = ?"""
-        args: tuple = (place_id,)
-        if entity_type is not None:
-            query += " AND entity_type = ?"
-            args = (place_id, entity_type)
         with self.connect() as db:
-            rows = db.execute(query, args).fetchall()
+            rows = []
+            if entity_type in (None, "item"):
+                rows.extend(db.execute(
+                    """SELECT 'item' AS entity_type, item_id AS entity_id, place_id, state_json
+                       FROM item_instances WHERE place_id = ?""",
+                    (place_id,),
+                ))
+            if entity_type != "item":
+                query = """SELECT entity_type, entity_id, place_id, state_json
+                           FROM world_state WHERE place_id = ?"""
+                args = (place_id,)
+                if entity_type is not None:
+                    query += " AND entity_type = ?"
+                    args += (entity_type,)
+                rows.extend(db.execute(query, args))
         return [
             {
-                "entity_type": str(row["entity_type"]),
-                "entity_id": str(row["entity_id"]),
-                "place_id": str(row["place_id"]),
+                "entity_type": row["entity_type"],
+                "entity_id": row["entity_id"],
+                "place_id": row["place_id"],
                 "state": json.loads(row["state_json"]),
             }
             for row in rows
         ]
 
     def states_in_place(self, place_id: str, entity_type: str | None = None) -> dict[str, dict]:
-        query = "SELECT entity_type, entity_id, state_json FROM world_state WHERE place_id = ?"
-        args: tuple = (place_id,)
-        if entity_type is not None:
-            query += " AND entity_type = ?"
-            args = (place_id, entity_type)
+        return {row["entity_id"]: row["state"] for row in self.state_rows(place_id, entity_type)}
+
+    def items_moved_from(self, place_id: str, authored_ids: Iterable[str]) -> set[str]:
+        candidates = set(authored_ids)
+        if not candidates:
+            return set()
         with self.connect() as db:
-            rows = db.execute(query, args).fetchall()
-        return {
-            str(row["entity_id"]): json.loads(row["state_json"])
-            for row in rows
-        }
+            rows = db.execute(
+                """SELECT item_id FROM item_instances
+                   WHERE place_id != ? AND item_id NOT IN (
+                       SELECT item_id FROM authored_item_placements
+                       GROUP BY item_id HAVING COUNT(*) > 1
+                   )""",
+                (place_id,),
+            )
+            return {row["item_id"] for row in rows if row["item_id"] in candidates}
 
     def set_state(
         self,
@@ -1017,10 +1361,36 @@ class WorldDatabase:
             "source": source,
         }])
 
-    def save_states(self, updates: list[dict]) -> None:
-        """Atomically persist changed entities and append matching world events."""
+    def checkpoint_records(self, checkpoint_dir: Path) -> list[dict]:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT turn_data FROM session_turns WHERE checkpoint_dir = ? ORDER BY turn",
+                (str(checkpoint_dir.resolve()),),
+            ).fetchall()
+        return [json.loads(row["turn_data"]) for row in rows]
+
+    def checkpoint_directories(self) -> list[Path]:
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT checkpoint_dir FROM session_turns GROUP BY checkpoint_dir "
+                "ORDER BY MAX(saved_at) DESC, checkpoint_dir DESC"
+            ).fetchall()
+        return [Path(row["checkpoint_dir"]) for row in rows]
+
+    def save_states(self, updates: list[dict], *, checkpoint=None) -> None:
+        """Atomically save world changes, events and the completed turn."""
         now = _utc_now()
         with self.connect() as db:
+            if checkpoint is not None:
+                directory, record = checkpoint
+                db.execute(
+                    """INSERT INTO session_turns (checkpoint_dir, turn, place_id, turn_data, saved_at)
+                       VALUES (?, ?, ?, ?, ?)
+                       ON CONFLICT(checkpoint_dir, turn) DO UPDATE SET place_id = excluded.place_id,
+                           turn_data = excluded.turn_data, saved_at = excluded.saved_at""",
+                    (str(directory.resolve()), record["turn"], record["scene_place_path"],
+                     json.dumps(record, default=str), now),
+                )
             for update in updates:
                 entity_type = str(update["entity_type"])
                 entity_id = str(update["entity_id"])
@@ -1029,23 +1399,41 @@ class WorldDatabase:
                 payload = json.dumps(
                     state, ensure_ascii=False, sort_keys=True, default=str,
                 )
-                old = db.execute(
-                    """SELECT place_id, state_json FROM world_state
-                       WHERE entity_type = ? AND entity_id = ?""",
-                    (entity_type, entity_id),
-                ).fetchone()
+                if entity_type == "item":
+                    old = db.execute(
+                        "SELECT place_id, state_json FROM item_instances WHERE item_id = ?",
+                        (entity_id,),
+                    ).fetchone()
+                else:
+                    old = db.execute(
+                        "SELECT place_id, state_json FROM world_state WHERE entity_type = ? AND entity_id = ?",
+                        (entity_type, entity_id),
+                    ).fetchone()
                 if old and old["place_id"] == place_id and old["state_json"] == payload:
                     continue
-                db.execute(
-                    """INSERT INTO world_state
-                       (entity_type, entity_id, place_id, state_json, updated_at)
-                       VALUES (?, ?, ?, ?, ?)
-                       ON CONFLICT(entity_type, entity_id) DO UPDATE SET
-                         place_id=excluded.place_id,
-                         state_json=excluded.state_json,
-                         updated_at=excluded.updated_at""",
-                    (entity_type, entity_id, place_id, payload, now),
-                )
+                if entity_type == "item":
+                    db.execute(
+                        """INSERT INTO item_instances
+                           (item_id, place_id, zone, holder_id, x, y, z, state_json, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           ON CONFLICT(item_id) DO UPDATE SET place_id = excluded.place_id,
+                               zone = excluded.zone, holder_id = excluded.holder_id, x = excluded.x,
+                               y = excluded.y, z = excluded.z, state_json = excluded.state_json,
+                               updated_at = excluded.updated_at""",
+                        (entity_id, place_id, state.get("zone"), state.get("holder"),
+                         state.get("x"), state.get("y"), state.get("z"), payload, now),
+                    )
+                else:
+                    db.execute(
+                        """INSERT INTO world_state
+                           (entity_type, entity_id, place_id, state_json, updated_at)
+                           VALUES (?, ?, ?, ?, ?)
+                           ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+                             place_id=excluded.place_id,
+                             state_json=excluded.state_json,
+                             updated_at=excluded.updated_at""",
+                        (entity_type, entity_id, place_id, payload, now),
+                    )
                 db.execute(
                     """INSERT INTO world_events
                        (occurred_at, event_type, entity_type, entity_id, place_id,
@@ -1364,6 +1752,21 @@ def _utc_now() -> str:
 _active_database: WorldDatabase | None = None
 
 
+def open_resume_world_database() -> WorldDatabase:
+    """Open an imported save, failing before any source import or reset."""
+    database = WorldDatabase(_world_db_path())
+    if not database.exists():
+        raise RuntimeError(f"--resume requires an existing world database: {database.path}")
+    database._check_schema()
+    with database.connect() as db:
+        ready = db.execute(
+            "SELECT 1 FROM world_meta WHERE key = 'bootstrapped_at'",
+        ).fetchone()
+    if not ready:
+        raise RuntimeError(f"--resume requires a completed world import: {database.path}")
+    return ensure_world_database()
+
+
 def ensure_world_database() -> WorldDatabase:
     """Open the selected campaign DB, importing authored Markdown if new."""
     global _active_database
@@ -1402,6 +1805,74 @@ def _authored_document_count(database: WorldDatabase) -> int:
             "SELECT value FROM world_meta WHERE key = 'authored_document_count'"
         ).fetchone()
     return int(row["value"]) if row else 0
+
+
+def read_authored_record(path: str | Path, kind: str) -> dict | list | None:
+    """Return a parsed authored record, if the path belongs to the world import."""
+    source = _repo_relative(path)
+    if source is None:
+        return None
+    with ensure_world_database().connect() as db:
+        row = db.execute(
+            "SELECT data_json FROM authored_records WHERE source_key = ? AND record_kind = ?",
+            (source, kind),
+        ).fetchone()
+    return json.loads(row["data_json"]) if row else None
+
+
+def read_item_definitions(path: str | Path) -> dict | None:
+    """Load parsed item rows for a world source, or defer to a custom loader."""
+    source = _repo_relative(path)
+    if not source or not source.startswith("scenario/places/"):
+        return None
+    if not (source.endswith("/CONTENTS.md") or "/zones/" in source):
+        return None
+    database = ensure_world_database()
+    if not database.has_document(source):
+        return None
+    with database.connect() as db:
+        rows = db.execute(
+            """SELECT item_id, definition FROM authored_item_definitions
+               WHERE source_key = ? ORDER BY rowid""",
+            (source,),
+        ).fetchall()
+    return {
+        row["item_id"]: _restore_item_definition(json.loads(row["definition"]))
+        for row in rows
+    }
+
+
+def read_item_placements(path: str | Path) -> dict[str, dict] | None:
+    """Read imported placements, with None reserved for standalone fixtures."""
+    key = _repo_relative(path)
+    if not key or not key.startswith("scenario/") or not key.endswith("/GEOMETRY.md"):
+        return None
+    database = ensure_world_database()
+    if not database.has_document(path):
+        raise FileNotFoundError(f"Geometry {key!r} is not present in {database.path}.")
+    with database.connect() as db:
+        rows = db.execute(
+            """SELECT item_id, x, y, z, label, type_reference AS thing
+               FROM authored_item_placements WHERE geometry_key = ? ORDER BY rowid""",
+            (key,),
+        ).fetchall()
+    return {row["item_id"]: {key: row[key] for key in ("x", "y", "z", "label", "thing")} for row in rows}
+
+
+def read_item_catalog(path: str | Path) -> list[dict[str, str]] | None:
+    """Read imported catalog entries by source key. None means a custom catalog."""
+    kind = _ITEM_CATALOGS.get(_repo_relative(path))
+    if kind is None:
+        return None
+    with ensure_world_database().connect() as db:
+        rows = db.execute(
+            "SELECT type_id, name, properties_json FROM item_catalog_entries "
+            "WHERE catalog = ? ORDER BY rowid", (kind,),
+        ).fetchall()
+    return [
+        {"id": row["type_id"], "name": row["name"], **json.loads(row["properties_json"])}
+        for row in rows
+    ]
 
 
 def read_authored_text(path: str | Path, *, default: str | None = None) -> str:
@@ -1447,6 +1918,9 @@ def restore_place_state(
     from models.space_time import Position
 
     database = ensure_world_database()
+    if items:
+        for item_id in database.items_moved_from(place_id, items):
+            del items[item_id]
     rows = database.state_rows(place_id)
     # Restore item definitions and weapon payloads before character loadouts,
     # since a dropped kit weapon is reconstructed as an in-world Thing.
@@ -1561,7 +2035,7 @@ def restore_place_state(
 
 def _restore_item_definition(definition: dict):
     """Recreate a runtime-created Thing (for example, a dropped kit item)."""
-    from models.thing import Effect, Interaction, Thing
+    from models.thing import CarryState, Effect, Interaction, Thing
     from models.weapon import Armor, Weapon
 
     if not isinstance(definition, dict) or not definition.get("id"):
@@ -1577,6 +2051,10 @@ def _restore_item_definition(definition: dict):
     values["effects"] = [
         Effect(**entry) for entry in effect_data if isinstance(entry, dict)
     ]
+    if isinstance(values.get("carry"), dict):
+        values["carry"] = CarryState(**values["carry"])
+    if "discovered_by" in values:
+        values["discovered_by"] = set(values["discovered_by"])
     values["affordances"] = set(values.get("affordances") or [])
     if isinstance(weapon_data, dict):
         values["weapon"] = Weapon(**weapon_data)

@@ -4394,3 +4394,31 @@ def test_open_it_uses_the_item_examined_on_the_previous_turn(aeliana_session):
         num_turns=2, items={chest.id: chest}, initial_positions={"aeliana": (1, 2, "ROOM")},
     ))
     assert any("brass latch clicks open" in note for note in aeliana_session.episodic_memory)
+
+
+@pytest.mark.parametrize("placement", ["on table", "beside table", "absent"])
+def test_dagger_on_a_table_question_checks_world_placement(placement):
+    from engine.manipulation import place_on_surface
+    from engine.session import _answer_perception_question
+    from models.space_time import Position
+    from models.thing import SUPPORTS_ITEMS, Thing
+
+    table_2 = Thing("table_2", label="Table 2", position=Position(1, 1), zone="BAR",
+                    surface_height_ft=3, furniture_profile="table", affordances={SUPPORTS_ITEMS})
+    table_4 = Thing("table_4", label="Table 4", position=Position(2, 1), zone="BAR",
+                    surface_height_ft=3, furniture_profile="table", affordances={SUPPORTS_ITEMS})
+    dagger = Thing("dagger", label="dagger", position=Position(2, 2), zone="BAR")
+    items = {table.id: table for table in (table_2, table_4)}
+    if placement != "absent":
+        items[dagger.id] = dagger
+    if placement == "on table":
+        place_on_surface(dagger, table_4)
+
+    answer = _answer_perception_question(
+        "is there a dagger on a table?", context=None, characters={}, actor_zone="BAR",
+        scene_geometry=None, items=items,
+    )
+    if placement == "on table":
+        assert answer == "Yes. The dagger is on Table 4."
+    else:
+        assert answer is not None and answer.startswith("No.")

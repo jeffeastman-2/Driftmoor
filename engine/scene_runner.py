@@ -322,6 +322,11 @@ async def run_scene(
     initial_spell_runtime: SpellRuntimeState | None = None
 
     if resume:
+        from engine.world_db import open_resume_world_database
+
+        records = open_resume_world_database().checkpoint_records(checkpoint_dir)
+        if not records:
+            raise RuntimeError(f"No database turns available to resume {config.scene_name}.")
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
         (
             last_turn,
@@ -331,12 +336,9 @@ async def run_scene(
             checkpoint_positions,
             party_examination_state,
             spell_runtime,
-        ) = load_resume_state(checkpoint_dir, config.characters)
-        if last_turn == 0:
-            print(f"Resume requested, but no checkpoints found in {checkpoint_dir}; starting fresh.\n")
-        else:
-            print(f"Resuming {config.scene_name} after turn {last_turn}.\n")
-        restore_item_ownership(checkpoint_dir, config.items, config.characters)
+        ) = load_resume_state(checkpoint_dir, config.characters, records=records)
+        print(f"Resuming {config.scene_name} after turn {last_turn}.\n")
+        restore_item_ownership(checkpoint_dir, config.items, config.characters, record=records[-1])
         start_turn = last_turn + 1
         initial_history = history
         initial_active_characters = active_chars

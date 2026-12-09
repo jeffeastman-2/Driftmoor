@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from engine.world_db import authored_document_paths, read_authored_text
+from engine.world_db import authored_document_paths, read_authored_record, read_authored_text
 from models.thing import Thing
 
 
@@ -60,6 +60,11 @@ def _details(text: str) -> dict[str, dict[str, str]]:
     return out
 
 
+def parse_shop_stock(text: str) -> dict:
+    """Import merchant stock rows and the authored descriptions keyed by ID."""
+    return {"rows": _table(_section(text, "Runtime Things")), "details": _details(text)}
+
+
 def load_place_things(places_root: Path) -> list[Thing]:
     """Load every row under ``## Runtime Things`` below ``places_root``."""
     things: list[Thing] = []
@@ -73,9 +78,10 @@ def load_place_things(places_root: Path) -> list[Thing]:
     if not paths:
         paths = sorted(places_root.rglob("CONTENTS.md"))
     for path in sorted(paths):
-        text = read_authored_text(path)
-        rows = _table(_section(text, "Runtime Things"))
-        details = _details(text)
+        stock = read_authored_record(path, "shop_stock")
+        if stock is None:
+            stock = parse_shop_stock(read_authored_text(path))
+        rows, details = stock["rows"], stock["details"]
         if not rows:
             continue
         location_id = path.parent.relative_to(places_root).as_posix()

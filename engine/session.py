@@ -31,7 +31,6 @@ from engine.initiative import roll_initiative
 from engine.world_db import (
     authored_document_exists,
     authored_document_paths,
-    read_authored_text,
 )
 from engine.player_router import RoleContext, ActionIntent, CharacterOutput
 from engine.scene_manager import TurnCycle, TurnResult, RoleSet, CharacterTurnResult
@@ -1785,50 +1784,23 @@ _DRIFTMOOR_PLACES_ROOT = _WORLD_PLACES_ROOT / "driftmoor"
 
 
 def _scene_header_aliases(place_file: Path) -> tuple[str, ...]:
-    aliases: list[str] = []
+    from models.place_loader import load_place_record
+
     try:
-        text = read_authored_text(place_file)
+        return _scene_aliases(load_place_record(place_file)["title"])
     except OSError:
         return ()
-    m = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
-    if m:
-        aliases.extend(_scene_aliases(m.group(1)))
-    return tuple(aliases)
 
 
 def _place_identity_metadata(place_file: Path) -> tuple[str, tuple[str, ...]]:
-    """Return explicit ``(type, aliases)`` from a PLACE.md identity section.
+    """Return the authored venue category and explicit aliases."""
+    from models.place_loader import load_place_record
 
-    Directory slugs remain stable technical ids. These fields own the
-    player-facing category and vocabulary, so a place can be renamed or gain
-    colloquial names without moving files. Legacy-derived aliases are still
-    appended by ``_scene_node_from_place_file`` during migration.
-    """
     try:
-        text = read_authored_text(place_file)
+        place = load_place_record(place_file)
     except OSError:
         return "", ()
-    match = re.search(
-        r"^## Place Identity\s*$\n(.*?)(?=^## |\Z)",
-        text,
-        re.MULTILINE | re.DOTALL,
-    )
-    if not match:
-        return "", ()
-    fields: dict[str, str] = {}
-    for key, value in re.findall(
-        r"^\s*-\s*\*\*(.+?):\*\*\s*(.*?)\s*$",
-        match.group(1),
-        re.MULTILINE,
-    ):
-        fields[key.strip().lower()] = value.strip()
-    place_type = fields.get("type", "").lower()
-    aliases = tuple(
-        alias.strip().lower()
-        for alias in fields.get("aliases", "").split(",")
-        if alias.strip()
-    )
-    return place_type, tuple(dict.fromkeys(aliases))
+    return place["type"], tuple(dict.fromkeys(place["aliases"]))
 
 
 def _place_path_from_place_file(place_file: Path) -> str:
@@ -1872,31 +1844,10 @@ def _driftmoor_connection_aliases() -> dict[str, tuple[str, ...]]:
         repo_root / doc for doc in authored_document_paths("scenario/places")
         if Path(doc).name == "GEOMETRY.md"
     ]
+    from engine.map_renderer import load_map_geometry
+
     for geom_file in sorted(geom_files):
-        try:
-            text = read_authored_text(geom_file)
-        except OSError:
-            continue
-
-        m = re.search(r"##\s+Connections\b(.*?)(?=\n##\s+\w|\Z)", text, re.DOTALL)
-        if not m:
-            continue
-
-        for raw in m.group(1).splitlines():
-            line = raw.strip()
-            if not line.startswith("|"):
-                continue
-            cells = [c.strip() for c in line.strip("|").split("|")]
-            if len(cells) < 4:
-                continue
-            name, dest = cells[0], cells[3]
-            if not name or not dest:
-                continue
-            if name.lower() == "name" or dest.lower() == "destination":
-                continue
-            if re.fullmatch(r"-+", name.replace(" ", "")):
-                continue
-
+        for name, _x, _y, dest in load_map_geometry(geom_file)["connections"]:
             dest_norm = dest.lower().strip().strip("/")
             if not dest_norm.startswith("places/"):
                 continue
@@ -2048,31 +1999,10 @@ def _entry_point_from_target_geometry(
     if not authored_document_exists(geom_path):
         return None
 
-    try:
-        text = read_authored_text(geom_path)
-    except OSError:
-        return None
+    from engine.map_renderer import load_map_geometry
 
-    m = re.search(r"##\s+Connections\b(.*?)(?=\n##\s+\w|\Z)", text, re.DOTALL)
-    if not m:
-        return None
-
-    for raw in m.group(1).splitlines():
-        line = raw.strip()
-        if not line.startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) < 4:
-            continue
-        name, x_s, y_s, dest = cells[0], cells[1], cells[2], cells[3]
-        if not name or name.lower() == "name":
-            continue
+    for _name, x, y, dest in load_map_geometry(geom_path)["connections"]:
         if dest.lower().strip().strip("/") != source:
-            continue
-        try:
-            x = float(x_s)
-            y = float(y_s)
-        except ValueError:
             continue
         z = (scene_geometry.zone_at(Position(x, y, 0.0)) or "").upper()
         # Parent connection rows historically use the building footprint's
@@ -2213,13 +2143,8 @@ def _place_source_connections(source_place_path: str) -> tuple[tuple[str, str, f
         else (_WORLD_PLACES_ROOT / "GEOMETRY.md")
     if not authored_document_exists(geom_path):
         return ()
-    try:
-        text = read_authored_text(geom_path)
-    except OSError:
-        return ()
-    m = re.search(r"##\s+Connections\b(.*?)(?=\n##\s+\w|\Z)", text, re.DOTALL)
-    if not m:
-        return ()
+    from engine.map_renderer import load_map_geometry
+
     source_node = next(
         (node for node in _driftmoor_place_registry()
          if node.place_path == source),
@@ -2227,16 +2152,7 @@ def _place_source_connections(source_place_path: str) -> tuple[tuple[str, str, f
     )
     parent_path = source_node.parent_place_path if source_node else ""
     out: list[tuple[str, str, float, float]] = []
-    for raw in m.group(1).splitlines():
-        line = raw.strip()
-        if not line.startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) < 4:
-            continue
-        name, x_s, y_s, dest = cells[0], cells[1], cells[2], cells[3]
-        if not name or name.lower() == "name":
-            continue
+    for name, x, y, dest in load_map_geometry(geom_path)["connections"]:
         dest_norm = dest.lower().strip().strip("/")
         if (
             not dest_norm.startswith("places/")
@@ -2244,10 +2160,7 @@ def _place_source_connections(source_place_path: str) -> tuple[tuple[str, str, f
         ):
             continue
         child = dest_norm.rsplit("/", 1)[-1]
-        try:
-            out.append((child, name, float(x_s), float(y_s)))
-        except ValueError:
-            continue
+        out.append((child, name, x, y))
     return tuple(out)
 
 
@@ -3057,20 +2970,15 @@ def _answer_place_definition_question(
         return None
 
     place_file = _DRIFTMOOR_PLACES_ROOT / Path(node.place_path).relative_to("places/driftmoor") / "PLACE.md"
+    from models.place_loader import load_place_record
+
     try:
-        authored = read_authored_text(place_file)
+        place = load_place_record(place_file)
     except OSError:
         return None
-    header = re.search(r"^#\s+(?:PLACE\.md\s+[—-]\s*)?(.+?)\s*$", authored, re.MULTILINE)
-    label = (header.group(1).strip() if header else node.scene_name.replace("_", " ").title())
-    section = re.search(
-        r"^## Description and Atmosphere\s*$\n(.*?)(?=^## |\Z)",
-        authored, re.MULTILINE | re.DOTALL,
-    )
-    prose = ""
-    if section:
-        prose = re.split(r"\n\s*\n", section.group(1).strip(), maxsplit=1)[0].strip()
-        prose = re.sub(r"\s+", " ", prose)
+    label = place["name"] or place["title"] or node.scene_name.replace("_", " ").title()
+    prose = re.split(r"\n\s*\n", place["description"], maxsplit=1)[0].strip()
+    prose = re.sub(r"\s+", " ", prose)
     kind = node.place_type.replace("_", " ").strip()
     lead = f"{label} is a {kind}." if kind else f"{label} is a place in Driftmoor."
     return f"{lead} {prose}".strip()
@@ -3164,6 +3072,10 @@ def _answer_perception_question(
     )
     query = latn_resolver.resolve_world_query(
         intent_text or "", lexicon=lexicon, adapter=adapter)
+    if query is not None and query.kind == "surface_existence":
+        if query.focus_entity is None:
+            return "No. Nothing matching that description is on the specified surface."
+        return f"Yes. The {query.focus_entity.name} is on {query.surface_entity.name}."
     if query is None or query.kind not in {"perception_list", "perception_target"}:
         return None
     records = _visible_query_points(
@@ -4888,17 +4800,9 @@ def _save_turn(
     items: Optional[dict] = None,
     scene_place_path: str = "",
 ) -> Path:
-    """Save a turn checkpoint as JSON."""
+    """Save the turn in SQLite and export JSON for transcript tooling."""
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     path = checkpoint_dir / _checkpoint_filename(turn, game_time)
-
-    _persist_world_state(
-        characters=characters,
-        current_positions=current_positions or {},
-        items=items or {},
-        scene_place_path=scene_place_path,
-        game_time=game_time,
-    )
 
     active = active_characters if active_characters is not None else set(characters.keys())
 
@@ -4989,6 +4893,15 @@ def _save_turn(
             if char_id in active
         },
     }
+    _persist_world_state(
+        characters=characters,
+        current_positions=current_positions or {},
+        items=items or {},
+        scene_place_path=scene_place_path,
+        game_time=game_time,
+        checkpoint=(checkpoint_dir, data),
+    )
+
     path.write_text(json.dumps(data, indent=2, default=str))
     return path
 
@@ -5000,6 +4913,7 @@ def _persist_world_state(
     items: dict,
     scene_place_path: str,
     game_time: Optional[GameTime] = None,
+    checkpoint=None,
 ) -> None:
     """Persist the current scene's mutable actors and things to the world DB.
 
@@ -5007,10 +4921,13 @@ def _persist_world_state(
     the session-history format during Phase 1, while the DB owns current world
     state across scene transitions and process restarts.
     """
-    if not scene_place_path:
-        return
     from dataclasses import asdict, is_dataclass
     from engine.world_db import ensure_world_database
+
+    if not scene_place_path:
+        if checkpoint is not None:
+            ensure_world_database().save_states([], checkpoint=checkpoint)
+        return
 
     game_clock = None
     if game_time is not None:
@@ -5123,7 +5040,7 @@ def _persist_world_state(
                 "game_clock": game_clock,
             },
         })
-    ensure_world_database().save_states(updates)
+    ensure_world_database().save_states(updates, checkpoint=checkpoint)
 
 
 # ---------------------------------------------------------------------------
@@ -5135,6 +5052,7 @@ def load_resume_state(
     characters: dict[str, CharacterSession],
     *,
     through_turn: int | None = None,
+    records: list[dict] | None = None,
 ) -> tuple[
     int,
     int | None,
@@ -5162,11 +5080,17 @@ def load_resume_state(
     """
     from models.condition import NeurochemicalState
 
-    files = sorted(
-        (p for p in checkpoint_dir.glob("*.json") if not p.stem.endswith("transcript")),
-        key=lambda p: p.name,
-    )
-    if not files:
+    if records is None:
+        from engine.world_db import ensure_world_database
+
+        records = ensure_world_database().checkpoint_records(checkpoint_dir)
+        if not records:
+            # Compatibility for tools that open exported checkpoints directly.
+            files = sorted(
+                p for p in checkpoint_dir.glob("*.json") if not p.stem.endswith("transcript")
+            )
+            records = [json.loads(path.read_text(encoding="utf-8")) for path in files]
+    if not records:
         return 0, None, "", None, {}, {}, SpellRuntimeState()
 
     scene_history = ""
@@ -5175,8 +5099,7 @@ def load_resume_state(
     last_active_characters: set[str] | None = None
     last_data: dict = {}
 
-    for path in files:
-        data = json.loads(path.read_text(encoding="utf-8"))
+    for data in records:
         if through_turn is not None and data["turn"] > through_turn:
             continue
         last_data = data
@@ -5272,6 +5195,8 @@ def restore_item_ownership(
     checkpoint_dir: Path,
     items: dict | None,
     characters: dict[str, CharacterSession],
+    *,
+    record: dict | None = None,
 ) -> None:
     """Re-apply held-item ownership from the last checkpoint, in place.
 
@@ -5282,16 +5207,16 @@ def restore_item_ownership(
     """
     if not items:
         return
-    files = sorted(
-        (p for p in checkpoint_dir.glob("*.json") if not p.stem.endswith("transcript")),
-        key=lambda p: p.name,
-    )
-    if not files:
-        return
     from models.space_time import Position
 
-    last_data = json.loads(files[-1].read_text(encoding="utf-8"))
-    ownership = last_data.get("item_ownership") or {}
+    if record is None:
+        files = sorted(
+            p for p in checkpoint_dir.glob("*.json") if not p.stem.endswith("transcript")
+        )
+        if not files:
+            return
+        record = json.loads(files[-1].read_text(encoding="utf-8"))
+    ownership = record.get("item_ownership") or {}
     if not isinstance(ownership, dict):
         return
     for iid, meta in ownership.items():

@@ -90,27 +90,34 @@ def _latest_checkpoint_data(checkpoint_dir: Path, *, player_id: str | None = Non
     return max(records, key=lambda record: (record[0], record[1]))[2] if records else {}
 
 
-def _player_resume_checkpoint(checkpoint_dir: Path, latest: dict, player_id: str) -> dict:
+def _player_resume_checkpoint(checkpoint_dir: Path, latest: dict, player_id: str, *, records=None) -> dict:
     """Recover from older runs whose last scene transition lost the player."""
     positions = latest.get("current_positions")
     if (not isinstance(positions, dict) or player_id in positions
             or player_id in (latest.get("hp") or {})):
         return latest
-    previous = _latest_checkpoint_data(checkpoint_dir, player_id=player_id)
+    if records is None:
+        previous = _latest_checkpoint_data(checkpoint_dir, player_id=player_id)
+    else:
+        previous = next((turn for turn in reversed(records)
+                         if player_id in (turn.get("current_positions") or {})), {})
     if (previous.get("scene_place_path")
             and previous["scene_place_path"] != latest.get("scene_place_path")):
         return previous
     return latest
 
 
-def _visited_place_paths(checkpoint_dir: Path, current: str, player_id: str | None = None) -> set[str]:
+def _visited_place_paths(checkpoint_dir: Path, current: str, player_id: str | None = None, *, records=None) -> set[str]:
     """Place paths recorded in this viewer's durable session history."""
     visited = {current.strip("/")}
-    for path in checkpoint_dir.glob("day*.json"):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
-            continue
+    if records is None:
+        records = []
+        for path in checkpoint_dir.glob("day*.json"):
+            try:
+                records.append(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError, TypeError):
+                continue
+    for data in records:
         positions = data.get("current_positions")
         if player_id is not None and isinstance(positions, dict) and player_id not in positions:
             continue
@@ -1143,21 +1150,33 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def main():
     args = _build_arg_parser().parse_args()
 
-    checkpoint_dir = (
-        _latest_web_checkpoint_dir(args.scene) if args.resume else None
-    )
-    if checkpoint_dir is None:
-        # A new sim starts from authored world data. Only --resume reuses the
-        # existing campaign DB and checkpoint state.
+    checkpoint_dir = None
+    records = []
+    if args.resume:
+        from engine.world_db import open_resume_world_database
+
+        database = open_resume_world_database()
+        checkpoint_dir = next(
+            (directory for directory in database.checkpoint_directories()
+             if directory.name == args.scene and directory.parent.name.endswith("__web__")),
+            None,
+        )
+        if checkpoint_dir is None:
+            raise SystemExit(f"--resume: no previous database turn found for {args.scene}.")
+        records = database.checkpoint_records(checkpoint_dir)
+    else:
         from engine.world_db import reset_world_database
+
         reset_world_database()
     base_cfg = configure_from_md(Path("scenes") / f"{args.scene}.md")
     cfg = base_cfg
     checkpoint_data: dict = {}
     recovered_player_scene = False
     if checkpoint_dir is not None:
-        latest_checkpoint = _latest_checkpoint_data(checkpoint_dir)
-        checkpoint_data = _player_resume_checkpoint(checkpoint_dir, latest_checkpoint, args.player)
+        latest_checkpoint = records[-1]
+        checkpoint_data = _player_resume_checkpoint(
+            checkpoint_dir, latest_checkpoint, args.player, records=records,
+        )
         recovered_player_scene = checkpoint_data is not latest_checkpoint
         place_path = _resume_place_path(args.scene, checkpoint_data)
         if place_path and place_path != f"places/{args.scene}":
@@ -1191,6 +1210,7 @@ def main():
         ) = load_resume_state(
             checkpoint_dir, cfg.characters,
             through_turn=checkpoint_data["turn"] if recovered_player_scene else None,
+            records=records,
         )
         if recovered_player_scene:
             from engine.world_db import restore_place_state
@@ -1207,7 +1227,7 @@ def main():
             if clock:
                 last_minutes = clock["day"] * 24 * 60 + clock["hour"] * 60 + clock["minute"]
         else:
-            restore_item_ownership(checkpoint_dir, cfg.items, cfg.characters)
+            restore_item_ownership(checkpoint_dir, cfg.items, cfg.characters, record=latest_checkpoint)
         if cfg.game_time is not None and last_minutes is not None:
             cfg.game_time.day = last_minutes // (24 * 60)
             remainder = last_minutes % (24 * 60)
@@ -1227,7 +1247,7 @@ def main():
         "config": cfg,
         "scene": args.scene,
         "visited_places": _visited_place_paths(
-            checkpoint_dir, cfg.scene_geometry.place_path, args.player
+            checkpoint_dir, cfg.scene_geometry.place_path, args.player, records=records
         ),
     }
     app["player"] = args.player

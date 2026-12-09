@@ -23,7 +23,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
-from engine.world_db import authored_document_exists, read_authored_text
+from engine.world_db import authored_document_exists, read_authored_record, read_authored_text
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 
@@ -212,14 +212,9 @@ def _zone_floor_uri(place_dir: "Path | None", zname: str) -> "str | None":
     return None
 
 
-def _load_visual_overlays(place_dir: "Path | None") -> list[dict]:
-    """Load optional positioned artwork from a place's ``VISUALS.md`` table."""
-    if place_dir is None:
-        return []
-    path = place_dir / "VISUALS.md"
-    if not authored_document_exists(path):
-        return []
-    lines = read_authored_text(path).splitlines()
+def parse_visual_overlays(text: str) -> list[dict]:
+    """Import positioned artwork with numeric dimensions and transforms."""
+    lines = text.splitlines()
     out: list[dict] = []
     for i, line in enumerate(lines[:-2]):
         if not line.strip().startswith("|") or "asset" not in line.lower():
@@ -244,12 +239,26 @@ def _load_visual_overlays(place_dir: "Path | None") -> list[dict]:
                 }
             except ValueError:
                 continue
-            asset_path = place_dir / rec["asset"]
-            rec["uri"] = _icon_data_uri(asset_path)
-            if rec["id"] and rec["uri"]:
+            if rec["id"] and rec["asset"]:
                 out.append(rec)
         break
     return out
+
+
+def _load_visual_overlays(place_dir: Path | None) -> list[dict]:
+    if place_dir is None:
+        return []
+    path = place_dir / "VISUALS.md"
+    records = read_authored_record(path, "visual_overlays")
+    if records is None:
+        if not authored_document_exists(path):
+            return []
+        records = parse_visual_overlays(read_authored_text(path))
+    return [
+        {**record, "uri": uri}
+        for record in records
+        if (uri := _icon_data_uri(place_dir / record["asset"]))
+    ]
 
 
 def _char_icon_uri(scenario_root: "Path | None", cid: str) -> "str | None":
@@ -319,10 +328,9 @@ def _zone_tooltip(zname: str, dest: str | None, scenario_root: Path | None) -> s
             try:
                 place_md = scenario_root / dest / "PLACE.md"
                 if authored_document_exists(place_md) or place_md.is_file():
-                    txt = read_authored_text(place_md)
-                    m = re.search(r"^#\s*PLACE\.md\s*[\-\u2014]\s*(.+)$", txt, re.MULTILINE)
-                    if m:
-                        title = m.group(1).strip()
+                    from models.place_loader import load_place_record
+
+                    title = load_place_record(place_md)["name"]
             except Exception:  # noqa: BLE001 - tooltip enrichment is best-effort
                 title = ""
             _PLACE_TITLE_CACHE[key] = title
@@ -401,6 +409,20 @@ def _verts3(s: str) -> list[tuple[float, float, float]]:
         z = float(m.group(3)) if m.group(3) is not None else 0.0
         out.append((x, y, z))
     return out
+
+
+def load_map_geometry(path: Path) -> dict:
+    """Load the parsed map record for a world or parse standalone editor input."""
+    data = read_authored_record(path, "map")
+    if data is None:
+        return parse_geometry(read_authored_text(path))
+    for field in ("reveal_on_entry", "reveal_layout"):
+        data[field] = set(data[field])
+    for field in ("landmarks", "items", "starting_positions"):
+        data[field] = {name: tuple(value) for name, value in data[field].items()}
+    data["zones"] = {name: [tuple(point) for point in points]
+                     for name, points in data["zones"].items()}
+    return data
 
 
 def parse_geometry(text: str) -> dict:
@@ -714,8 +736,7 @@ def render_map(
     start_positions: scene-resolved {char_id: (x, y)} to seed turn-0 markers
         (GEOMETRY is a pure stage and carries no placement)
     """
-    text = read_authored_text(geometry_path)
-    g = parse_geometry(text)
+    g = load_map_geometry(geometry_path)
     visited_places = load_visited_places_from_snapshots(snapshot_dir)
     for landmark, destination in list(g["landmark_destinations"].items()):
         if destination not in visited_places:
@@ -943,8 +964,7 @@ def render_interactive_map_html(
     Each character point includes a tooltip with character id, turn number,
     coordinates, and zone, so path progression can be inspected with mouse-over.
     """
-    text = read_authored_text(geometry_path)
-    g = parse_geometry(text)
+    g = load_map_geometry(geometry_path)
     visited_places = load_visited_places_from_snapshots(snapshot_dir)
     for landmark, destination in list(g["landmark_destinations"].items()):
         if destination not in visited_places:
@@ -1369,7 +1389,7 @@ def render_turn_slider_html(
     finds it. When omitted, only characters already recorded in the snapshots are
     seeded (so a scene-placed dormant entry never leaks by default).
     """
-    g = parse_geometry(read_authored_text(geometry_path))
+    g = load_map_geometry(geometry_path)
     visited = {str(place).strip("/") for place in (visited_places or ())}
     for landmark, destination in list(g["landmark_destinations"].items()):
         if destination not in visited:

@@ -67,8 +67,13 @@ def main():
         print(f"Available scenes: {', '.join(available_files)}")
         sys.exit(1)
 
-    if not resume:
+    if resume:
+        from engine.world_db import open_resume_world_database
+
+        open_resume_world_database()
+    else:
         from engine.world_db import reset_world_database
+
         reset_world_database()
     from engine.world_db import authored_document_paths
     available = sorted(

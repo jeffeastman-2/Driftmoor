@@ -230,3 +230,136 @@ def test_dropped_character_pack_stays_out_of_loadout_after_database_reopen(
     assert all(thing.id != "gils_pack" for thing in resumed_cs.pack)
     assert resumed.items["gils_pack"].holder is None
     assert resumed_cs.armor is not None
+
+
+def test_surface_questions_ground_items_brought_into_a_place(tmp_path, monkeypatch):
+    from engine.manipulation import place_on_surface
+    from engine.md_loader import configure_from_place_path
+    from engine.session import _answer_perception_question, _persist_world_state
+    from engine import world_db
+    from models.thing import SUPPORTS_ITEMS
+
+    monkeypatch.setenv("DRIFTMOOR_WORLD_DB", str(tmp_path / "world.sqlite3"))
+    monkeypatch.setattr(world_db, "_active_database", None)
+    place = "places/driftmoor/broken_lantern"
+    tavern = configure_from_place_path(place)
+    table = tavern.items["table_4"]
+    dagger = Thing("traveler_dagger", label="Traveler Dagger", pickable=True)
+    stool = Thing("traveler_stool", label="Traveler Stool", position=table.position,
+                  zone=table.zone, pickable=True, furniture_profile="stool",
+                  surface_height_ft=2.5, affordances={SUPPORTS_ITEMS})
+    for item in (dagger, stool):
+        assert item.id not in tavern.items
+
+    def save_and_ask(destination, surface, question):
+        place_on_surface(dagger, surface)
+        _persist_world_state(
+            characters={}, current_positions={}, items={dagger.id: dagger, stool.id: stool},
+            scene_place_path=destination,
+        )
+        monkeypatch.setattr(world_db, "_active_database", None)
+        reloaded = configure_from_place_path(destination)
+        assert reloaded.items[dagger.id].position == dagger.position
+        assert reloaded.items[stool.id].pickable
+        return _answer_perception_question(
+            question, context=None, characters={}, actor_zone=surface.zone,
+            scene_geometry=None, items=reloaded.items,
+        )
+
+    assert save_and_ask(place, table, "is there a traveler dagger on a table?") == (
+        "Yes. The Traveler Dagger is on Table 4."
+    )
+    room = configure_from_place_path(ROOM_PLACE)
+    assert all(item.furniture_profile != "stool" for item in room.items.values())
+    stool.position = Position(3, 12, 4)
+    stool.zone = "GUEST_ROOM_1"
+    assert save_and_ask(ROOM_PLACE, stool, "is there a traveler dagger on the traveler stool?") == (
+        "Yes. The Traveler Dagger is on Traveler Stool."
+    )
+
+
+def test_catalog_rows_and_moved_instances_resume_without_source_files(tmp_path, monkeypatch):
+    from engine import world_db
+    from engine.latn_integration import build_context
+    from engine.latn_resolver import resolve_world_query
+    from engine.manipulation import place_on_surface
+    from engine.md_loader import configure_from_place_path
+    from engine.session import _persist_world_state
+
+    monkeypatch.setenv("DRIFTMOOR_WORLD_DB", str(tmp_path / "world.sqlite3"))
+    monkeypatch.setattr(world_db, "_active_database", None)
+    tavern_place = "places/driftmoor/broken_lantern"
+    origin = configure_from_place_path(tavern_place)
+    stool = origin.items["bar_stool_2"]
+    dagger = Thing("brought_dagger", label="Dagger", pickable=True)
+    stool.zone = "GUEST_ROOM_1"
+    stool.position = Position(3, 12, 4)
+    place_on_surface(dagger, stool)
+    _persist_world_state(
+        characters={}, current_positions={}, items={thing.id: thing for thing in (stool, dagger)},
+        scene_place_path=ROOM_PLACE,
+    )
+
+    def reject_source_read(*_args, **_kwargs):
+        raise AssertionError("Resume attempted to read source Markdown")
+
+    monkeypatch.setattr(Path, "read_text", reject_source_read)
+    monkeypatch.setattr(world_db, "_active_database", None)
+    db = world_db.open_resume_world_database()
+    with db.connect() as connection:
+        assert connection.execute(
+            "SELECT name FROM item_catalog_entries WHERE catalog = 'weapons' AND type_id = 'dagger'"
+        ).fetchone()["name"] == "Dagger"
+        row = connection.execute(
+            "SELECT place_id, zone, z FROM item_instances WHERE item_id = ?", (dagger.id,),
+        ).fetchone()
+        assert tuple(row) == (ROOM_PLACE, stool.zone, dagger.position.z)
+    assert db.read_document("scenario/things/FURNITURE.md") is None
+    assert db.read_document("scenario/things/WEAPONS.md") is None
+
+    restored = configure_from_place_path(ROOM_PLACE)
+    lexicon, adapter = build_context(restored.items, {}, stool.zone)
+    query = resolve_world_query("is there a dagger on a stool?", lexicon=lexicon, adapter=adapter)
+    assert query.focus_entity.entity_id == dagger.id
+    assert query.surface_entity.entity_id == stool.id
+    former_place = configure_from_place_path(tavern_place)
+    assert {stool.id, dagger.id}.isdisjoint(former_place.items)
+
+
+def test_resume_without_world_db_does_not_import(tmp_path, monkeypatch):
+    import pytest
+    from engine import world_db
+
+    path = tmp_path / "missing.sqlite3"
+    monkeypatch.setenv("DRIFTMOOR_WORLD_DB", str(path))
+    with pytest.raises(RuntimeError, match="requires an existing world database"):
+        world_db.open_resume_world_database()
+    assert not path.exists()
+
+
+def test_runtime_loaders_use_imported_scene_and_map_records(tmp_path, monkeypatch):
+    from engine import world_db
+    from engine.map_renderer import load_map_geometry, render_turn_slider_html
+    from models.shop_catalog import ShopCatalog
+    from engine.md_loader import configure_from_md, configure_from_place_path
+
+    monkeypatch.setenv("DRIFTMOOR_WORLD_DB", str(tmp_path / "world.sqlite3"))
+    monkeypatch.setattr(world_db, "_active_database", None)
+    world_db.ensure_world_database()
+
+    def reject_document_read(*_args, **_kwargs):
+        raise AssertionError("Runtime tried to read an authored Markdown body")
+
+    monkeypatch.setattr(world_db.WorldDatabase, "read_document", reject_document_read)
+    monkeypatch.setattr(world_db, "_active_database", None)
+    world_db.open_resume_world_database()
+    town = configure_from_md(Path("scenes/driftmoor.md"))
+    assert "gilthaness" in town.characters
+    tavern = configure_from_place_path("places/driftmoor/broken_lantern")
+    assert {"table_4", "bar_stool_2"} <= tavern.items.keys()
+    assert load_map_geometry(Path(tavern.geometry_path))["items"]["table_4"][2] == "Table 4"
+    shop = ShopCatalog.from_places_root(Path("scenario/places/driftmoor"))
+    assert shop.entries_for("tess")
+    output = tmp_path / "map.html"
+    render_turn_slider_html(Path(tavern.geometry_path), output, snapshot_dir=tmp_path)
+    assert output.is_file()

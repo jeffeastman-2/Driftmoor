@@ -8,6 +8,7 @@ from pathlib import Path
 from engine.world_db import (
     authored_document_exists,
     authored_document_paths,
+    read_authored_record,
     read_authored_text,
 )
 from models.place import Place
@@ -73,6 +74,13 @@ def parse_place_md(text: str) -> dict:
     identity = _extract_section(text, "Place Identity")
     identity_fields = _parse_dynamic_state(identity) if identity else {}
     result["id"] = identity_fields.get("id", "").strip()
+    header = next((line[2:].strip() for line in text.splitlines() if line.startswith("# ")), "")
+    result["title"] = header
+    result["type"] = identity_fields.get("type", "").lower()
+    result["aliases"] = [
+        alias.strip().lower()
+        for alias in identity_fields.get("aliases", "").split(",") if alias.strip()
+    ]
 
     # Description
     result["description"] = _extract_section(text, "Description and Atmosphere")
@@ -99,6 +107,14 @@ def parse_place_md(text: str) -> dict:
 # ---------------------------------------------------------------------------
 # Loading functions (directory → model objects)
 # ---------------------------------------------------------------------------
+
+
+def load_place_record(path: Path) -> dict:
+    """Load the authored place record used for names and venue grounding."""
+    record = read_authored_record(path, "place")
+    if record is not None:
+        return record
+    return parse_place_md(read_authored_text(path))
 
 
 def load_place(

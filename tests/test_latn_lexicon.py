@@ -197,3 +197,15 @@ def test_compound_preposition_survives_in_parsed_phrase(preposition):
             f"the dagger {preposition} the chest"
         )
     assert any(pp.printString() == f"{preposition} <chest >" for pp in result.prepositional_phrases)
+
+
+def test_authored_catalog_words_parse_without_live_instances():
+    from engine.latn_integration import build_context
+    from engine.latn_resolver import resolve_world_query
+
+    lexicon, adapter = build_context({}, {}, "")
+    query = resolve_world_query("is there a lantern on a stool?", lexicon=lexicon, adapter=adapter)
+
+    assert query is not None
+    assert query.kind == "surface_existence"
+    assert query.focus_entity is None

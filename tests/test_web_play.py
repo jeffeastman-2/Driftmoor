@@ -601,25 +601,26 @@ def test_resume_recovers_last_player_scene_after_npc_takes_over(tmp_path):
 
 def test_resume_in_tavern_preserves_gils_pronouns(tmp_path, monkeypatch):
     import sys
+    from engine.scene_manager import TurnResult
+    from engine.session import _save_turn
 
     monkeypatch.setenv("DRIFTMOOR_WORLD_DB", str(tmp_path / "world.sqlite3"))
-    save_dir = tmp_path / "save"
-    save_dir.mkdir()
-    (save_dir / "turn_0044.json").write_text(json.dumps({
-        "turn": 44,
-        "scene_place_path": "places/driftmoor/broken_lantern",
-        "active_characters": ["gilthaness", "tess"],
-        "current_positions": {
-            "gilthaness": {"x": 32, "y": 10, "zone": "MAIN_ROOM"},
-        },
-    }))
-    monkeypatch.setattr(web_play, "_latest_web_checkpoint_dir", lambda _scene: save_dir)
+    save_dir = tmp_path / "run__web__" / "driftmoor"
+    exported = _save_turn(
+        save_dir, 44, TurnResult(turn=44, initiative_order=[]), {},
+        active_characters={"gilthaness", "tess"},
+        current_positions={"gilthaness": (32, 10, "MAIN_ROOM")},
+        scene_place_path="places/driftmoor/broken_lantern",
+    )
+    exported.unlink()
     monkeypatch.setattr(sys, "argv", ["web_play.py", "driftmoor", "--resume"])
     captured = []
     monkeypatch.setattr(web_play.web, "run_app", lambda app, **_kwargs: captured.append(app))
 
     web_play.main()
 
+    assert captured[0]["resume_state"]["start_turn"] == 45
+    assert captured[0]["resume_state"]["positions"]["gilthaness"] == (32, 10, "MAIN_ROOM")
     cfg = captured[0]["runtime"]["config"]
     assert cfg.character_pronouns["gilthaness"] == "he/him"
     assert cfg.character_pronouns["tess"] == "she/her"

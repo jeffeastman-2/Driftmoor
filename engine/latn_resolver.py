@@ -812,6 +812,7 @@ class ResolvedWorldQuery:
 
     kind: str
     focus_entity: object = None
+    surface_entity: object = None
 
 
 def resolve_query_action(intent_text: str, *, lexicon, adapter):
@@ -932,6 +933,45 @@ def resolve_state_query(intent_text: str, *, lexicon, adapter) -> Optional[Resol
     return None
 
 
+def _resolve_surface_existence(questions, adapter):
+    """Resolve an existential SQ that retains its surface PP."""
+    from engine.latn_adapter import _np_text
+    from engine.manipulation import is_on_surface, surface_names
+
+    understood = False
+    for question in questions:
+        focus = question.focus
+        if not question.is_yesno or focus is None or not getattr(focus, "noun", None):
+            continue
+        relations = [
+            getattr(pp, "phrase", None) or pp
+            for pp in (*question.prepositional_phrases, *focus.prepositions)
+        ]
+        if len(relations) != 1 or not relations[0].vector.isa("surface_on"):
+            continue
+        surface_np = relations[0].noun_phrase
+        if surface_np is None or not getattr(surface_np, "noun", None):
+            continue
+        understood = True
+        surface_name = _np_text(surface_np).casefold().replace("_", " ")
+        focus_words = set(_np_text(focus).casefold().replace("_", " ").split())
+        items = [
+            entity for _, entity in _entities_of_kind(adapter.resolve_noun_phrase(focus), "item")
+            if focus_words <= set(entity.name.casefold().replace("_", " ").split())
+        ]
+        surfaces = [
+            entity for _, entity in _entities_of_kind(adapter.resolve_noun_phrase(surface_np), "item")
+            if surface_name in surface_names(entity.item)
+        ]
+        for entity in items:
+            for surface in surfaces:
+                if is_on_surface(entity.item, surface.item):
+                    return ResolvedWorldQuery("surface_existence", entity, surface)
+    if understood:
+        return ResolvedWorldQuery("surface_existence")
+    return None
+
+
 def resolve_world_query(intent_text: str, *, lexicon, adapter) -> Optional[ResolvedWorldQuery]:
     """Resolve perception, geography, and existence without surface patterns."""
     from engine.latn import (
@@ -947,6 +987,13 @@ def resolve_world_query(intent_text: str, *, lexicon, adapter) -> Optional[Resol
     questions = getattr(layer5, "question_phrases", None) or []
     if not questions:
         return None
+
+    if any(_isa(token, "expletive") for token in tokens):
+        surface_query = _resolve_surface_existence(questions, adapter)
+        if surface_query is not None:
+            return surface_query
+        if any(_isa(token, "surface_on") for token in tokens):
+            return None
 
     q = questions[0]
     grounded = list(adapter.resolve_noun_phrase(q.focus) or []) if q.focus is not None else []

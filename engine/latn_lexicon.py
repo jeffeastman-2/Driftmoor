@@ -32,6 +32,8 @@ from __future__ import annotations
 
 import re
 from collections import ChainMap
+from functools import lru_cache
+from pathlib import Path
 from typing import Iterable
 
 from engine.latn_dimensions import (
@@ -469,6 +471,30 @@ def _build_world_layer(characters: Iterable, items: Iterable, places: Iterable,
     return layer
 
 
+@lru_cache(maxsize=1)
+def _authored_thing_layer(world_database):
+    """Compile catalog vocabulary once per opened authored world snapshot."""
+    from engine.consumable_loader import load_consumables, load_containers, load_gear
+    from engine.weapon_loader import load_armors, load_weapons
+    from models.contents_loader import load_furniture_profiles
+
+    root = Path(__file__).resolve().parents[1] / "scenario" / "things"
+    names = [fields[0] for fields in load_furniture_profiles().values()]
+    for filename, load in (
+        ("WEAPONS.md", load_weapons),
+        ("ARMOR.md", load_armors),
+        ("GEAR.md", load_gear),
+        ("CONSUMABLES.md", load_consumables),
+        ("CONTAINERS.md", load_containers),
+    ):
+        names.extend(getattr(entry, "label", None) or entry.name
+                     for entry in load(root / filename).values())
+    layer = {}
+    for name in names:
+        _add_noun_text(layer, name)
+    return layer
+
+
 def build_driftmoor_lexicon(characters: Iterable = (), items: Iterable = (),
                             places: Iterable = (), zones: Iterable = (),
                             landmarks: Iterable = (), venues: Iterable = (),
@@ -499,6 +525,8 @@ def build_driftmoor_lexicon(characters: Iterable = (), items: Iterable = (),
         base[preposition] = _vf("prep")
     rpg = _build_rpg_layer()
     world = _build_world_layer(characters, items, places, zones, landmarks, venues, catalog)
-    # ChainMap lookup is first-wins; we want function/action backbone to take
-    # precedence over world content homographs, so order base, rpg, world.
-    return Lexicon(ChainMap(base, rpg, world))
+    from engine.world_db import ensure_world_database
+
+    # Authored terms remain available when the scene has no matching instance.
+    # Keep the live layer ahead of the catalog so its descriptors win.
+    return Lexicon(ChainMap(base, rpg, world, _authored_thing_layer(ensure_world_database())))

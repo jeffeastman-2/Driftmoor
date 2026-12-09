@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from engine.world_db import read_authored_text
+from engine.world_db import read_authored_text, read_item_catalog
 from models.weapon import Weapon, Armor
 from models.currency import parse_coins
 
@@ -41,9 +41,11 @@ def _parse_md_table(text: str) -> list[dict[str, str]]:
 
 def load_weapons(weapons_md: Path) -> dict[str, Weapon]:
     """Parse WEAPONS.md and return {weapon_id: Weapon}."""
-    text = read_authored_text(weapons_md, default="")
+    rows = read_item_catalog(weapons_md)
+    if rows is None:
+        rows = _parse_md_table(read_authored_text(weapons_md, default=""))
     result: dict[str, Weapon] = {}
-    for row in _parse_md_table(text):
+    for row in rows:
         wid = row.get("id", "").strip()
         if not wid:
             continue
@@ -87,9 +89,11 @@ def load_weapons(weapons_md: Path) -> dict[str, Weapon]:
 
 def load_armors(armor_md: Path) -> dict[str, Armor]:
     """Parse ARMOR.md and return {armor_id: Armor}."""
-    text = read_authored_text(armor_md, default="")
+    rows = read_item_catalog(armor_md)
+    if rows is None:
+        rows = _parse_md_table(read_authored_text(armor_md, default=""))
     result: dict[str, Armor] = {}
-    for row in _parse_md_table(text):
+    for row in rows:
         aid = row.get("id", "").strip()
         if not aid:
             continue

@@ -20,7 +20,10 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from engine.world_db import authored_document_paths, read_authored_text
+from engine.world_db import (
+    authored_document_paths, read_authored_record, read_authored_text,
+    read_item_catalog, read_item_definitions, read_item_placements,
+)
 from models.item import SIZE_KEYWORDS_FT, Interaction, Item
 from models.puzzle import PuzzleEffect, PuzzleSpec
 
@@ -560,6 +563,9 @@ def load_contents(path: Path) -> dict[str, Item]:
     The Item objects do NOT have ``position``, ``zone``, or ``label``
     populated — use ``load_contents_with_geometry`` for that.
     """
+    imported = read_item_definitions(path)
+    if imported is not None:
+        return imported
     text = read_authored_text(path)
     parsed = parse_contents_md(text)
     return parsed["items"]
@@ -570,8 +576,13 @@ def load_puzzles(path: Path) -> dict[str, PuzzleSpec]:
 
     Returns ``{puzzle_id: PuzzleSpec}`` (empty when the file has no puzzles).
     """
-    text = read_authored_text(path)
-    return parse_puzzles(text)
+    definitions = read_authored_record(path, "puzzles")
+    if definitions is None:
+        return parse_puzzles(read_authored_text(path))
+    for spec in definitions.values():
+        for key in ("solve_effects", "reverse_effects"):
+            spec[key] = [PuzzleEffect(**effect) for effect in spec[key]]
+    return {key: PuzzleSpec(**spec) for key, spec in definitions.items()}
 
 
 def load_zone_puzzles(zones_dir: Path) -> dict[str, PuzzleSpec]:
@@ -586,9 +597,7 @@ def load_zone_puzzles(zones_dir: Path) -> dict[str, PuzzleSpec]:
     if not zone_paths:
         zone_paths = sorted(zones_path.glob("*.md"))
     for zone_path in sorted(zone_paths):
-        for puzzle_id, spec in parse_puzzles(
-            read_authored_text(zone_path)
-        ).items():
+        for puzzle_id, spec in load_puzzles(zone_path).items():
             if puzzle_id in puzzles:
                 raise ValueError(
                     f"Duplicate puzzle id {puzzle_id!r} across zone files"
@@ -798,7 +807,9 @@ def load_zone_contents_with_geometry(
 
     items: dict[str, Item] = {}
     for zone_file in zone_files:
-        parsed = parse_zone_md(read_authored_text(zone_file))
+        parsed = read_item_definitions(zone_file)
+        if parsed is None:
+            parsed = parse_zone_md(read_authored_text(zone_file))
         for item_id, item in parsed.items():
             if item_id in items:
                 raise ValueError(
@@ -831,11 +842,24 @@ def load_contents_with_geometry(
     return merge_item_geometry(items, geometry_path, scene_geometry, "CONTENTS.md")
 
 
+def load_furniture_profiles():
+    """Read the authored furniture rows keyed by profile ID."""
+    rows = read_item_catalog("scenario/things/FURNITURE.md")
+    fields = ("name", "size_ft", "weight_lb", "anchored", "affordances", "weapon")
+    return {
+        row["id"]: [row[field] for field in fields]
+        + ([row["surface_height_ft"]] if "surface_height_ft" in row else [])
+        for row in rows
+    }
+
+
 def merge_item_geometry(items, geometry_path, scene_geometry, contents_name="contents"):
     """Resolve catalog references and place all scene Things by ID."""
     from models.space_time import Position
 
-    geom_items = _parse_geometry_items_table(read_authored_text(geometry_path))
+    geom_items = read_item_placements(geometry_path)
+    if geom_items is None:
+        geom_items = _parse_geometry_items_table(read_authored_text(geometry_path))
     furniture_rows = {}
     for iid, row in geom_items.items():
         reference = row["thing"]
@@ -855,17 +879,7 @@ def merge_item_geometry(items, geometry_path, scene_geometry, contents_name="con
             item.weapon_spec = item.weapon_spec or profile
 
     if furniture_rows:
-        from models.geometry_loader import _parse_table_rows
-
-        catalog_path = Path(__file__).resolve().parents[1] / "scenario/things/FURNITURE.md"
-        catalog = {}
-        section = _extract_section(read_authored_text(catalog_path), "Furniture")
-        for profile, *fields in _parse_table_rows(section):
-            if profile == "id":
-                continue
-            if profile in catalog:
-                raise ValueError(f"Duplicate furniture profile {profile!r}")
-            catalog[profile] = fields
+        catalog = load_furniture_profiles()
         for iid, profile in furniture_rows.items():
             if profile not in catalog:
                 raise ValueError(f"Unknown furniture profile {profile!r} for {iid!r}")

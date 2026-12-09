@@ -724,18 +724,14 @@ def test_map_markers_use_tooltips_without_duplicate_text_labels(tmp_path, monkey
     from engine import map_renderer
 
     source = Path("scenario/places/driftmoor/rusty_razor/GEOMETRY.md")
-    read_authored_text = map_renderer.read_authored_text
-    geometry = read_authored_text(source).replace(
-        "| striped_pole | 8 | -1.5 |",
-        "| striped_pole | 8 | -1.5 |\n| unillustrated_fixture | 3 | 6 |",
-    )
+    load_map_geometry = map_renderer.load_map_geometry
 
-    def read_with_fixture(path, **kwargs):
-        if path == source:
-            return geometry
-        return read_authored_text(path, **kwargs)
+    def load_with_fixture(path):
+        geometry = load_map_geometry(path)
+        geometry["landmarks"]["unillustrated_fixture"] = (3, 6)
+        return geometry
 
-    monkeypatch.setattr(map_renderer, "read_authored_text", read_with_fixture)
+    monkeypatch.setattr(map_renderer, "load_map_geometry", load_with_fixture)
     out = tmp_path / "rusty_razor.html"
     map_renderer.render_turn_slider_html(source, out, snapshot_dir=tmp_path)
     rendered = out.read_text(encoding="utf-8")

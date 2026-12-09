@@ -84,13 +84,13 @@ def resolve_seating_target(intent_text, items, scene_geometry, actor_position):
 
 def _legacy_seating_target(name, scene_geometry, actor_position):
     """Keep Landmark seating available in snapshots seeded before the catalog."""
-    from engine.world_db import authored_document_exists
+    from engine.world_db import read_item_catalog
 
     words = set(re.findall(r"[a-z0-9]+", name.lower()))
     furniture = words & {"chair", "seat", "bench", "stool", "throne", "bed"}
     if not furniture or scene_geometry is None:
         return None
-    if authored_document_exists("scenario/things/FURNITURE.md"):
+    if read_item_catalog("scenario/things/FURNITURE.md"):
         return None
 
     ax, ay = actor_position[:2] if actor_position else (0.0, 0.0)

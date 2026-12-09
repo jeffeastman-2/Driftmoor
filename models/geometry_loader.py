@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+from dataclasses import asdict
 from pathlib import Path
 from typing import Optional
 
-from engine.world_db import read_authored_text
+from engine.world_db import read_authored_record, read_authored_text
 from models.space_time import (
     Position, Polygon, SceneGeometry, MagicalBoundary,
 )
@@ -719,10 +720,47 @@ def _parse_boundaries(text: str) -> list[MagicalBoundary]:
 # ---------------------------------------------------------------------------
 
 
+def geometry_import_record(text: str) -> dict:
+    """Build the JSON-ready geometry consumed by scene loading."""
+    data = parse_geometry_md(text)
+    data["origin"] = asdict(data["origin"])
+    for field in ("landmarks", "zones", "connections"):
+        data[field] = {name: asdict(value) for name, value in data[field].items()}
+    for field in ("impassable", "boundaries"):
+        data[field] = [asdict(value) for value in data[field]]
+    data["zone_z_explicit"] = sorted(data["zone_z_explicit"])
+    data["visibility"] = [[source, target, distance]
+                          for (source, target), distance in data["visibility"].items()]
+    return data
+
+
+def _load_geometry_data(path: Path) -> dict:
+    data = read_authored_record(path, "geometry")
+    if data is None:
+        return parse_geometry_md(read_authored_text(path))
+
+    data["origin"] = Position(**data["origin"])
+    for field in ("landmarks", "connections"):
+        data[field] = {name: Position(**value) for name, value in data[field].items()}
+    data["zones"] = {
+        name: Polygon([tuple(vertex) for vertex in value["vertices"]])
+        for name, value in data["zones"].items()
+    }
+    data["impassable"] = [
+        Polygon([tuple(vertex) for vertex in value["vertices"]])
+        for value in data["impassable"]
+    ]
+    for boundary in data["boundaries"]:
+        boundary["perimeter"] = Polygon([tuple(vertex) for vertex in boundary["perimeter"]["vertices"]])
+    data["boundaries"] = [MagicalBoundary(**value) for value in data["boundaries"]]
+    data["zone_z_explicit"] = set(data["zone_z_explicit"])
+    data["visibility"] = {(source, target): distance for source, target, distance in data["visibility"]}
+    return data
+
+
 def load_geometry(path: Path) -> SceneGeometry:
     """Load a GEOMETRY.md file and return a SceneGeometry instance."""
-    text = read_authored_text(path)
-    data = parse_geometry_md(text)
+    data = _load_geometry_data(path)
     return SceneGeometry(
         name=data["name"],
         place_path=data["place_path"],
@@ -749,8 +787,7 @@ def load_geometry_full(path: Path) -> tuple[SceneGeometry, list[MagicalBoundary]
     (Character placement is a scene concern now — see ``scenes/<scene>.md`` and
     ``md_loader`` — so it is not returned here.)
     """
-    text = read_authored_text(path)
-    data = parse_geometry_md(text)
+    data = _load_geometry_data(path)
     geometry = SceneGeometry(
         name=data["name"],
         place_path=data["place_path"],

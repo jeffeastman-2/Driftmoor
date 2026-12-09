@@ -35,7 +35,7 @@ from engine.session import (
 from engine.transcript import elaborate_session_from_dir
 from engine.narrator import generate_narrative_from_dir
 from engine.runtime_paths import get_scene_dir, get_session_dir
-from engine.world_db import authored_document_paths, ensure_world_database
+from engine.world_db import authored_document_paths
 
 SCENES_DIR = Path(__file__).parent / "scenes"
 
@@ -88,6 +88,9 @@ class SceneRunner:
         Returns the last game_minutes recorded (None if no game_time), so the
         caller can derive the correct frontier to resume from.
         """
+        from engine.world_db import open_resume_world_database
+
+        records = open_resume_world_database().checkpoint_records(self.checkpoint_dir)
         self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
         (
             last_turn,
@@ -98,15 +101,16 @@ class SceneRunner:
             party_examination_state,
             spell_runtime,
         ) = load_resume_state(
-            self.checkpoint_dir, self.config.characters
+            self.checkpoint_dir, self.config.characters, records=records,
         )
         if last_turn == 0:
             print(f"  {self.config.scene_name}: no checkpoints found — starting fresh")
         else:
             print(f"  {self.config.scene_name}: resuming after turn {last_turn}")
-        restore_item_ownership(
-            self.checkpoint_dir, self.config.items, self.config.characters
-        )
+        if records:
+            restore_item_ownership(
+                self.checkpoint_dir, self.config.items, self.config.characters, record=records[-1],
+            )
         self._start_turn = last_turn + 1
         self._initial_history = history
         self._initial_active_characters = active_chars
@@ -197,7 +201,9 @@ async def run_all(
     # A fresh batch starts from authored world data; only an explicit resume
     # reuses mutable state from the existing world DB.
     if resume:
-        ensure_world_database()
+        from engine.world_db import open_resume_world_database
+
+        open_resume_world_database()
     else:
         from engine.world_db import reset_world_database
         reset_world_database()
