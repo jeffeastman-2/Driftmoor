@@ -6,8 +6,8 @@ to hold a giant lizard or similar creature. The air is thick with the stench
 of beasts and their waste. Chains hang from iron bollards, and the floor is
 hard-packed earth covered in a thin layer of straw.
 
-The pens are currently empty, but the iron bollards and chains suggest they
-were recently occupied. A heavy gate with a rusted lever mechanism closes
+Three giant lizards occupy the pens, tethered near iron bollards. Their
+movement is additionally bounded by the closed pen gate. A heavy gate with a rusted lever mechanism closes
 the chamber from the outside.
 
 ## Ambient
@@ -50,17 +50,28 @@ the chamber from the outside.
   - examine: The break shows signs of being forced, not fatigue.
   - pick up: The shackle is light and easy to carry.
 
+### beast_feed_trough
+- label: Beast feed trough
+- size: medium
+- pickable: false
+- flavor_only: false
+- description: A stone trough holding spilled feed and insect husks.
+- interactions:
+  - examine: Small rodents have gnawed the spilled feed.
+
 ## Features / landmarks
 - iron_barred_pens: wall-mounted pens with iron bars
 - rusted_gate_lever: gate mechanism with rusted lever
 
 ## Creatures present
-- none (currently empty pens)
+- pen_lizard_1, pen_lizard_2, pen_lizard_3 (see PLACE.md)
 
 ## Exits
 - west: Passage to Cistern
 
-## Puzzles
+## Narrative Challenges
+
+These are narrative prompts, not implemented engine puzzle state machines.
 
 ### gate_lever_mechanism
 *Type: mechanical*

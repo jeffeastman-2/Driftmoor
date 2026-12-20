@@ -397,6 +397,25 @@ factored into a host-neutral core that Driftmoor and the CAD host share.
 
 ---
 
+## Freight Quarter ecology experiment
+
+The Level 2 encounter in `scenes/echoing_caverns_level2.md` uses residents,
+prey and functional silk items from the shared place files. Web bounds in
+`WEBS.md` are floor-relative. Intact connected patches transmit contact
+and affect movement. The map renderer can display the web sheets.
+
+To launch the scripted viewer from the sibling `driftmoor-spider-ai`
+checkout, point `DRIFTMOOR_ROOT` at this integration worktree and use a
+fresh output directory.
+
+```sh
+export DRIFTMOOR_ROOT="$(cd ../Driftmoor-spider-integration && pwd)"
+python3 -m experiments.watch_level2 --output /tmp/driftmoor-level2-watch-1 --port 8081
+```
+
+Open http://localhost:8081 and press Run. See the spider project's
+`experiments/LEVEL2_ECOLOGY.md` for additional options.
+
 ## License
 
 Licensed under the [Apache License, Version 2.0](LICENSE).

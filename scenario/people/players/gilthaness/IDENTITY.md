@@ -12,6 +12,19 @@
 ## Physical Description
 Gilthaness is lean, poised, and difficult to pin down at a glance unless he chooses otherwise. Silver threads run through dark hair worn in a long braid; his eyes are pale grey-green, settled and patient. He favors finely tailored travel clothes in muted greens and browns, with quiet jewelry worn like remembered promises.
 
+## Physical Dimensions
+These are provisional simulation dimensions, not measurements established by
+the character's description. Adjust them as Gil's physical build is settled.
+
+- **width_ft:** 2.0
+- **depth_ft:** 1.0
+- **height_ft:** 5.5
+- **body_anchor:** center of support face (normally between the feet)
+- **dimension_source:** provisional experimental values
+- **local_axes:** +x forward, +y left, +z up; depth along x, width along y
+
+Roll, pitch and heading belong to runtime pose, not this static body definition.
+
 ## Combat Statistics
 - **HP:** 94
 - **AC:** 10

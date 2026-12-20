@@ -1368,8 +1368,8 @@ def _build_perception(
         zone_a = scene_geometry.zone_at(a) or "?"
         zone_b = scene_geometry.zone_at(b) or "?"
         dist = math.hypot(b.x - a.x, b.y - a.y)
-        sees = in_los and dist <= visual_ft
-        sensed = (not sees) and nonvisual_ft > 0 and dist <= nonvisual_ft
+        from engine.sensory import classify_contact
+        sees, sensed = classify_contact(a, b, scene_geometry, visual_ft, nonvisual_ft)
         _dbg(
             f"[PERCEPTION]   {other_id} at {other_pos}: {zone_a}->{zone_b} "
             f"dist={dist:.1f} los={in_los} sees={sees} sensed={sensed}"
@@ -1400,6 +1400,16 @@ def _build_perception(
                 f"- {label} ({faction_tag}{zone}, ~{dist_rounded:.0f} ft away "
                 f"— sensed {manner}, not seen)"
             )
+
+    if items and characters:
+        from engine.webs import contacts as web_contacts
+        # Session XY positions do not carry dynamic height; retain authored
+        # floor-relative placement where available, as for initial item sensing.
+        heights = {cid:p.z for cid,p in scene_geometry.starting_positions.items()}
+        for contact in web_contacts(character_id,scene_geometry,current_positions,
+                                    active_characters,characters,items,heights=heights):
+            lines.append(f"- Silk contact ~{contact['range_ft']:.0f} ft away, "
+                         f"bearing {contact['bearing_deg']:.0f} degrees (identity unknown)")
 
     result = "\n".join(lines) if lines else ""
 
@@ -8171,6 +8181,11 @@ async def iter_session(
                     """
                     raw_pos: tuple[float, float, str] = (leg_tx, leg_ty, "")
                     if leg_origin is not None:
+                        from engine.webs import limit_movement
+                        if scene_geometry is not None and items:
+                            height = getattr(scene_geometry.starting_positions.get(character_id), "z", 0.)
+                            raw_pos = limit_movement(char,leg_origin,raw_pos,leg_speed_ft,
+                                                     scene_geometry,items,height=height)
                         raw_pos = _clamp_position(raw_pos, leg_origin, leg_speed_ft)
                     tx, ty = raw_pos[0], raw_pos[1]
                     confined = _clamp_to_authored_home(

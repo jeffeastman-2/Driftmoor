@@ -18,7 +18,7 @@ encounter.
 - footing: even stone floor
 
 ## Items
-### broken_shackle
+### freight_guardroom_broken_shackle
 - label: Broken shackle
 - size: small
 - weight: 5 lb
@@ -34,7 +34,7 @@ encounter.
   - examine: The break shows signs of being forced, not fatigue.
   - pick up: The shackle is light and easy to carry.
 
-### rusted_chain_hook
+### freight_guardroom_rusted_chain_hook
 - label: Rusted chain hook
 - size: small
 - weight: 10 lb
@@ -61,7 +61,9 @@ encounter.
 - east: Passage to Receiving Floor
 - north: Corridor to Cistern
 
-## Puzzles
+## Narrative Challenges
+
+These are narrative prompts, not implemented engine puzzle state machines.
 
 ### weapon_rack_reveal
 *Type: hidden compartment*

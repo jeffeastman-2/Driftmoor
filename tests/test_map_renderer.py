@@ -906,3 +906,27 @@ def test_remaining_driftmoor_places_have_authored_editable_art(tmp_path):
 
     mayor = (tmp_path / "remaining-5.html").read_text(encoding="utf-8")
     assert "Records Room — Restricted</title>" not in mayor
+
+
+def test_defeated_history_uses_hp_not_dormancy_and_tracks_revival(tmp_path):
+    from engine.map_renderer import load_defeated_from_snapshots
+    records=[{'turn':0,'active_characters':[],'ecology_hp':{'rat':4}},
+             {'turn':1,'ecology_hp':{'rat':0}},
+             {'turn':2,'hp':{'rat':{'current':2}}}]
+    for row in records:(tmp_path/f"day1_{row['turn']}.json").write_text(json.dumps(row))
+    assert load_defeated_from_snapshots(tmp_path)=={0:[],1:['rat'],2:[]}
+
+
+def test_turn_map_has_corpse_state_at_death_not_earlier_turns(tmp_path):
+    from engine.map_renderer import render_turn_slider_html
+    for turn,hp in ((0,4),(1,0)):
+        snapshot={'turn':turn,'ecology_hp':{'rat':hp},
+                  'current_positions':{'rat':{'x':70,'y':195,'zone':'SECRET CHAMBER'}}}
+        (tmp_path/f'day1_{turn}.json').write_text(json.dumps(snapshot))
+    output=tmp_path/'map.html'
+    render_turn_slider_html(GEOMETRY,output,snapshot_dir=tmp_path)
+    html=output.read_text()
+    import re
+    defeated=json.loads(re.search(r'const DEFEATED=(.*?);',html).group(1))
+    assert defeated=={'0':[],'1':['rat']}
+    assert "class='corpse-mark'" in html and "grayscale(1)" in html and ' — dead' in html

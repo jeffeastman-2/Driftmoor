@@ -18,7 +18,7 @@ parchments and wax-sealed crate labels.
 - footing: even stone floor, worn smooth
 
 ## Items
-### crate_labels
+### receiving_floor_crate_labels
 - label: Crate labels
 - size: small
 - weight: n/a
@@ -34,7 +34,7 @@ parchments and wax-sealed crate labels.
   - examine: The labels bear various seals and destination marks.
   - search: One label bears a fresh seal and the coordinates of the Cold Larder.
 
-### rusted_scales
+### receiving_floor_rusted_scales
 - label: Rusted scales
 - size: large
 - weight: 50 lb
@@ -64,7 +64,9 @@ parchments and wax-sealed crate labels.
 - south: Passage to Freight Guardroom
 - east: Passage to Cold Larder
 
-## Puzzles
+## Narrative Challenges
+
+These are narrative prompts, not implemented engine puzzle state machines.
 
 ### table_lockbox
 *Type: lock/puzzle*

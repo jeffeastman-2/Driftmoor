@@ -81,6 +81,18 @@ barriers that function; the other chambers connect via open archways.
 | rusted_gate_lever   | 70 | 25 |  2  | Rusted gate lever  |
 | graffiti_tag        | 52 | 25 |  3  | Graffiti tag       |
 | broken_shackle      | 86 | 50 |  1  | Broken shackle     |
+| store_web_west | 96 | 140 | 1 | Fungal-store sensing web |
+| store_web_east | 112 | 140 | 1 | Fungal-store web extension |
+| cistern_web | 36 | 62 | 1 | Abandoned cistern web |
+| broken_lift_broken_wagon_wheel | 64 | 167 | 0 | Broken Wagon Wheel |
+| gate_of_two_peoples_broken_shackle | 64 | 34 | 0 | Broken Shackle |
+| receiving_floor_crate_labels | 60 | 110 | 0 | Crate Labels |
+| receiving_floor_rusted_scales | 65 | 110 | 0 | Rusted Scales |
+| freight_guardroom_rusted_chain_hook | 25 | 96 | 0 | Rusted Chain Hook |
+| freight_guardroom_broken_shackle | 30 | 96 | 0 | Broken Shackle |
+| cistern_rusted_chain_hook | 36 | 62 | 0 | Rusted Chain Hook |
+| factors_office_rusted_scales | 26 | 138 | 0 | Rusted Scales |
+| factors_office_damp_sacks | 26 | 130 | 0 | Damp Sacks |
 
 ---
 
@@ -116,3 +128,12 @@ misty, reducing visibility to 15 feet.
 - **blocks:** movement
 - **effect:** creatures inside the beast pens cannot leave without the gate lever being turned
 - **vertices:** (83,46) (115,46) (115,78) (83,78)
+
+## Ecology Geometry Notes
+
+The authored scene metadata, room footprints, landmarks, impassable regions,
+connections, boundaries and original item coordinates come from Driftmoor main
+(commit 5275976 layout, retained by e50fa98). Ecology adds only the web items
+and uniquely named instances of repeated zone props. No connecting passage
+zones are invented. Resident and web contact heights remain floor-relative;
+existing authored floor vertex elevations are preserved.

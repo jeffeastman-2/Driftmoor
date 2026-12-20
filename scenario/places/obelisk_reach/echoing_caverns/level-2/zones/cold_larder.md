@@ -59,7 +59,9 @@ small frost-covered lantern hangs from the ceiling, its light weak and pale.
 ## Exits
 - west: Passage to Receiving Floor
 
-## Puzzles
+## Narrative Challenges
+
+These are narrative prompts, not implemented engine puzzle state machines.
 
 ### frost_covered_lock
 *Type: cold resistance check*

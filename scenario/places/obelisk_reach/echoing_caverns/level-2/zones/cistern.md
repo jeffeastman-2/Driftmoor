@@ -33,7 +33,7 @@ valve mechanism controls the cistern's fill level.
   - examine: The valve is stiff with disuse but functional.
   - operate: Turning the valve controls the water level in the cistern.
 
-### rusted_chain_hook
+### cistern_rusted_chain_hook
 - label: Rusted chain hook
 - size: small
 - weight: 8 lb
@@ -49,6 +49,15 @@ valve mechanism controls the cistern's fill level.
   - examine: The hook appears to have been used to suspend something.
   - pick up: The hook is securely fixed to the ceiling.
 
+### cistern_web
+- label: Abandoned cistern web
+- size: large
+- pickable: false
+- flavor_only: false
+- description: Low silk sheets and taut trip-lines anchored to stone and shelving. Contact travels through intact connected silk; torn sections stop transmitting.
+- interactions:
+  - examine: Taut strands connect the attachment points; tears leave loose, silent ends.
+
 ## Features / landmarks
 - large_stone_cistern: center chamber cistern with shimmering water
 - dripping_pipes: ceiling pipes that feed water to the cistern
@@ -60,7 +69,9 @@ valve mechanism controls the cistern's fill level.
 - south: Corridor to Beast Pens
 - east: Passage to Freight Guardroom
 
-## Puzzles
+## Narrative Challenges
+
+These are narrative prompts, not implemented engine puzzle state machines.
 
 ### cistern_water_level
 *Type: mechanical puzzle*

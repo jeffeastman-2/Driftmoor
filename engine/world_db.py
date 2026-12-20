@@ -89,12 +89,13 @@ class WorldDatabase:
         Existing databases are never re-imported from Markdown on startup.
         The import is atomic, so an interrupted first import can safely retry.
         """
-        created = not self.exists()
-        if not created:
-            self._check_schema()
-
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
+            # File creation precedes schema creation. Serialize first opens
+            # before deciding whether this world needs its initial import.
+            db.execute("BEGIN IMMEDIATE")
+            created = db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None
+            if not created:
+                self._check_schema(db)
             self._create_schema(db)
             complete = db.execute(
                 "SELECT 1 FROM world_meta WHERE key = 'bootstrapped_at'"
@@ -868,8 +869,8 @@ class WorldDatabase:
 
     @staticmethod
     def _create_schema(db: sqlite3.Connection) -> None:
-        db.executescript(
-            """
+        # executescript() would commit the bootstrap lock before running DDL.
+        schema = """
             CREATE TABLE IF NOT EXISTS world_meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -1225,29 +1226,35 @@ class WorldDatabase:
             CREATE INDEX IF NOT EXISTS character_state_zone_idx
                 ON character_state(zone_id);
             """
-        )
+        statement = ""
+        for line in schema.splitlines(keepends=True):
+            statement += line
+            if sqlite3.complete_statement(statement):
+                db.execute(statement)
+                statement = ""
+        if statement.strip():
+            raise RuntimeError("Incomplete world schema statement")
         db.execute(
             "INSERT OR REPLACE INTO world_meta(key, value) VALUES (?, ?)",
             ("schema_version", str(SCHEMA_VERSION)),
         )
 
-    def _check_schema(self) -> None:
-        with self.connect() as db:
-            try:
-                row = db.execute(
-                    "SELECT value FROM world_meta WHERE key = 'schema_version'"
-                ).fetchone()
-            except sqlite3.OperationalError as exc:
-                raise RuntimeError(
-                    f"World DB at {self.path} is missing its schema; move it aside "
-                    "or select another DRIFTMOOR_WORLD_DB."
-                ) from exc
-            if row is None or int(row["value"]) not in {1, SCHEMA_VERSION}:
-                found = row["value"] if row else "none"
-                raise RuntimeError(
-                    f"World DB schema {found} cannot be migrated to expected "
-                    f"schema {SCHEMA_VERSION}: {self.path}"
-                )
+    def _check_schema(self, db: sqlite3.Connection) -> None:
+        try:
+            row = db.execute(
+                "SELECT value FROM world_meta WHERE key = 'schema_version'"
+            ).fetchone()
+        except sqlite3.OperationalError as exc:
+            raise RuntimeError(
+                f"World DB at {self.path} is missing its schema; move it aside "
+                "or select another DRIFTMOOR_WORLD_DB."
+            ) from exc
+        if row is None or int(row["value"]) not in {1, SCHEMA_VERSION}:
+            found = row["value"] if row else "none"
+            raise RuntimeError(
+                f"World DB schema {found} cannot be migrated to expected "
+                f"schema {SCHEMA_VERSION}: {self.path}"
+            )
 
     def read_document(self, path: str | Path) -> str | None:
         relative = _repo_relative(path)
@@ -1757,8 +1764,9 @@ def open_resume_world_database() -> WorldDatabase:
     database = WorldDatabase(_world_db_path())
     if not database.exists():
         raise RuntimeError(f"--resume requires an existing world database: {database.path}")
-    database._check_schema()
     with database.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        database._check_schema(db)
         ready = db.execute(
             "SELECT 1 FROM world_meta WHERE key = 'bootstrapped_at'",
         ).fetchone()
@@ -1772,8 +1780,9 @@ def ensure_world_database() -> WorldDatabase:
     global _active_database
     path = _world_db_path()
     if _active_database is None or _active_database.path != path:
-        _active_database = WorldDatabase(path)
-        created = _active_database.bootstrap_if_needed()
+        database = WorldDatabase(path)
+        created = database.bootstrap_if_needed()
+        _active_database = database
         if created:
             print(
                 f"Created world database: {path} "

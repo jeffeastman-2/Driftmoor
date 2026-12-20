@@ -222,13 +222,45 @@ class CombatResolver:
         attack_disadvantage: bool = False,
         preferred_weapon: "Weapon | None" = None,
         thrown_weapon: "Weapon | None" = None,
+        attacker_height_ft: float | None = None,
+        target_height_ft: float | None = None,
+        stationary_contact_distance_ft: float | None = None,
     ) -> tuple[Adjudication, list[str]]:
         """Resolve one attack action. Returns (Adjudication, log_lines).
 
         Movement toward the target is handled here (up to the attacker's speed).
         The Adjudication.new_position will be set to the post-move position.
         hp_damage is populated so the session loop can apply it to current_hp.
+        Optional attacker_height_ft/target_height_ft are heights above each
+        local floor, supplied together to enable 3D weapon range. Omission
+        retains legacy planar range. Movement remains horizontal.
         """
+        if stationary_contact_distance_ft is not None:
+            if (not math.isfinite(stationary_contact_distance_ft)
+                or stationary_contact_distance_ft < 0
+):
+                raise ValueError("Contact distance must be finite and nonnegative")
+            if _speed_for_contact := re.search(r"(\d+)", attacker_session.character.speed or ""):
+                if float(_speed_for_contact.group(1)) != 0:
+                    raise ValueError("Contact distance requires stationary attack")
+            else:
+                raise ValueError("Stationary attack requires explicit zero speed")
+
+        def attack_distance(a, b):
+            if stationary_contact_distance_ft is not None:
+                return stationary_contact_distance_ft
+            # Opt in together: legacy session callers retain planar behavior.
+            if attacker_height_ft is None and target_height_ft is None:
+                return _distance(a, b)
+            if attacker_height_ft is None or target_height_ft is None:
+                raise ValueError("Both floor-relative attack heights are required")
+            if not all(math.isfinite(h) for h in (attacker_height_ft, target_height_ft)):
+                raise ValueError("Attack heights must be finite")
+            from engine.sensory import floor_relative_position
+            return floor_relative_position(scene_geometry, a, attacker_height_ft).distance_to(
+                floor_relative_position(scene_geometry, b, target_height_ft)
+            )
+
         log: list[str] = []
         attacker_char  = attacker_session.character
         target_char    = target_session.character
@@ -242,12 +274,12 @@ class CombatResolver:
         speed_ft = float(speed_m.group(1)) if speed_m else 30.0
 
         # 1. Move toward target
-        dist_before = _distance(attacker_pos, target_pos)
+        dist_before = attack_distance(attacker_pos, target_pos)
         new_pos = (
             attacker_pos if thrown_weapon is not None
             else _move_toward(attacker_pos, target_pos, speed_ft, scene_geometry)
         )
-        dist_after = _distance(new_pos, target_pos)
+        dist_after = attack_distance(new_pos, target_pos)
         if dist_before > dist_after + 0.1:
             log.append(
                 f"[MOVE] {character_id} moves {dist_before - dist_after:.1f} ft "
@@ -260,7 +292,13 @@ class CombatResolver:
         # the damage-maximizing default. All are constrained to what's wielded.
         prefer_ranged = _intent_prefers_ranged(intent_text)
         weapon = None
-        if preferred_weapon is not None and preferred_weapon in weapons:
+        if (
+            preferred_weapon is not None and preferred_weapon in weapons
+            and dist_after <= (
+                preferred_weapon.range_normal if preferred_weapon.is_ranged
+                else preferred_weapon.reach + 0.5
+            )
+        ):
             weapon = preferred_weapon
         weapon = (
             thrown_weapon
