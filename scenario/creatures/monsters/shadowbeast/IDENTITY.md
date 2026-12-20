@@ -6,6 +6,12 @@ Shadowbeast. CR ½.
 - Shadow Swipe (Recharge 5-6): 10ft radius, DC 12 DEX, 2d6 necrotic + slow. Resistant to nonmagical B/P/S. 
 - Vulnerable to radiant. Immune to charmed, frightened.
 
+## Physical Dimensions
+- **width_ft:** 4
+- **depth_ft:** 4
+- **height_ft:** 3
+- **dimension_source:** Driftmoor ecology model, preserving the original simulator body envelope
+
 ## Combat Statistics
 - **HP:** 12
 - **AC:** 11

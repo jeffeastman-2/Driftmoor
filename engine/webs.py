@@ -166,3 +166,123 @@ def limit_movement(character, origin, destination, budget, geometry, items, *, h
             return (start.x+t*(end.x-start.x),start.y+t*(end.y-start.y),"")
         available -= cost
     return destination
+
+
+# Initial balance settings. Time is elapsed game minutes in the active scene.
+WEB_SIDE = 5
+WEB_HEIGHT = 2
+WEB_HP = 5
+WEB_HUNGER = 0.01
+DECAY_MINUTES = 24 * 60
+DIRECTIONS = {"north": (0, 1), "south": (0, -1), "east": (1, 0), "west": (-1, 0)}
+
+
+def _cuts_sheet(polygon, bounds):
+    """An edge through the open interior catches even narrow walls and notches."""
+    vertices = polygon.vertices
+    for a, b in zip(vertices, vertices[1:] + vertices[:1]):
+        if _segment_interval((*a[:2], 0), (*b[:2], 0), bounds):
+            return True
+    return False
+
+
+def spin_web(actor_id, character, origin, direction, geometry, items, condition, *, height=0):
+    """Spin from the middle of the near edge. Reject before charging hunger."""
+    from models.thing import Thing
+    from uuid import uuid4
+
+    if not (has_feature(character, "web walker") and has_feature(character, "web sense")):
+        raise ValueError("This creature cannot spin silk.")
+    if direction not in DIRECTIONS:
+        raise ValueError("Spin a web north, south, east or west.")
+    if not geometry or origin is None or height != 0:
+        raise ValueError("Spinning requires a position on the floor.")
+    hunger = condition.extensions.get("hunger", 0.0)
+    if hunger + WEB_HUNGER > 1:
+        raise ValueError("Too hungry to spin silk.")
+
+    dx, dy = DIRECTIONS[direction]
+    half = WEB_SIDE / 2
+    x, y = origin[0] + dx * half, origin[1] + dy * half
+    center = Position(x, y)
+    zone = geometry.zone_at(center)
+    floor = geometry.floor_z_at(center)
+    bounds = [x-half, y-half, x+half, y+half, floor, floor+WEB_HEIGHT]
+    inset = half - 1e-6
+    interior = [x-inset, y-inset, x+inset, y+inset, -1, 1]
+    corners = [Position(x+i, y+j) for i in (-inset, inset) for j in (-inset, inset)]
+    if (not zone or _cuts_sheet(geometry.zones[zone], interior)
+            or any(geometry.zone_at(p) != zone or abs(geometry.floor_z_at(p)-floor) > .01
+                   for p in corners)
+            or abs(geometry.floor_z_at(Position(*origin[:2]))-floor) > .01
+            # Caverns use a background rock polygon containing the walkable zones.
+            or any(_cuts_sheet(poly, interior) or
+                   (poly.contains(center) and not poly.contains(Position(*origin[:2])))
+                   for poly in geometry.impassable)
+            or any(_cuts_sheet(b.perimeter, interior) for b in geometry.boundaries if b.blocks)):
+        raise ValueError("The silk needs a clear, flat patch of floor.")
+
+    # Edge contact connects sheets. Positive volume overlap cannot stack silk.
+    existing = None
+    for item in items.values():
+        if "web_bounds" not in item.state or item.holder is not None:
+            continue
+        other = _bounds(item)
+        if not all(min(bounds[j], other[j]) - max(bounds[i], other[i]) > 1e-8
+                   for i, j in ((0, 2), (1, 3), (4, 5))):
+            continue
+        if other == bounds and item.state["web_owner"] == actor_id:
+            existing = item
+        elif float(item.state["web_hp"]) > 0:
+            raise ValueError("Silk already occupies that space.")
+
+    if existing is not None:
+        if not repair_web(existing, 1, actor_id):
+            raise ValueError("This sheet is already at full strength.")
+        result = existing
+    else:
+        key = "silk_" + uuid4().hex
+        result = Thing(id=key, label="Spider web", description="A low sheet of spider silk.",
+                       position=center, zone=zone, size_ft=WEB_SIDE,
+                       state={"web_bounds": json.dumps(bounds), "web_owner": actor_id,
+                              "web_hp": str(WEB_HP), "web_max_hp": str(WEB_HP)})
+        items[key] = result
+    condition.extensions["hunger"] = hunger + WEB_HUNGER
+    return result
+
+
+def decay_webs(items, minutes):
+    """Retain partial intervals across turns, combat speed changes and saves."""
+    if minutes <= 0:
+        return
+    for item in live_webs(items).values():
+        elapsed = float(item.state.get("web_minutes", 0)) + minutes
+        loss, remainder = divmod(elapsed, DECAY_MINUTES)
+        item.state["web_minutes"] = str(remainder)
+        if loss:
+            damage_web(item, loss)
+
+
+def trample_webs(actor, origin, destination, geometry, items, *, height=0):
+    """Damage proportional to actual distance through silk and body width."""
+    from engine.sensory import floor_relative_position
+    from models.body_geometry import Body, body_from_identity
+
+    if not geometry or origin is None or destination is None or has_feature(actor.character, "web walker"):
+        return {}
+    webs = live_webs(items)
+    if not webs:
+        return {}
+    start = floor_relative_position(geometry, origin, height)
+    end = floor_relative_position(geometry, destination, height)
+    distance = start.horizontal_distance_to(end)
+    if distance < 1e-9:
+        return {}
+    damage = {}
+    for key, item in webs.items():
+        interval = _segment_interval((start.x, start.y, start.z), (end.x, end.y, end.z), _bounds(item))
+        if interval:
+            body = body_from_identity(actor.identity or "", Body(2, 1, 5, "medium fallback"))
+            length = (interval[1] - interval[0]) * distance
+            damage[key] = damage_web(item, round(length * body.width / WEB_SIDE, 10))
+    return damage

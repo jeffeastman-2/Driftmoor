@@ -113,7 +113,7 @@ SPATIAL_DIMS: tuple[str, ...] = (
     "locx", "locy", "locz", "unit_ft", "surface_on",
 )
 
-# Character.faction is a closed set (see models/character.py:24).
+# Base factions. Scenes can also introduce ecological factions such as predator.
 FACTION_VALUES: tuple[str, ...] = ("party", "hostile", "neutral")
 
 
@@ -159,18 +159,21 @@ def character_view(c):
 
 
 def derive_character_property_dims(characters: Iterable) -> list[str]:
-    """Distinct namespaced race/class/role dims across ``characters``.
+    """Distinct namespaced race/class/role/faction dims across ``characters``.
 
     Characters are duck-typed: a ``Character`` or a ``CharacterSession``
     exposing ``race`` and optionally ``character_class`` / ``role``. Returns a
     sorted, de-duplicated list like ``["class_cleric", "race_dwarf",
     "role_smith"]``.
     """
+    factions: set[str] = set()
     races: set[str] = set()
     classes: set[str] = set()
     roles: set[str] = set()
     for c in characters:
         base = character_view(c)
+        if faction := getattr(base, "faction", ""):
+            factions.add(faction)
         race = getattr(base, "race", "") or ""
         char_class = getattr(base, "character_class", "") or ""
         role = getattr(base, "role", "") or ""
@@ -184,6 +187,7 @@ def derive_character_property_dims(characters: Iterable) -> list[str]:
         _namespaced("race", races)
         + _namespaced("class", classes)
         + _namespaced("role", roles)
+        + _namespaced("faction", factions)
     )
     return sorted(set(dims))
 
@@ -191,7 +195,7 @@ def derive_character_property_dims(characters: Iterable) -> list[str]:
 def driftmoor_rpg_dimensions(characters: Iterable = ()) -> list[str]:
     """The full RPG dimension list — pure, no Engraf dependency.
 
-    Static verb + faction dims, then character-derived race/class/role dims.
+    Static verb + faction dims, then character-derived race/class/role/faction dims.
     De-duplicated, static-first. Registration is order-insensitive (Engraf
     appends by name), so order is purely cosmetic.
     """

@@ -7388,6 +7388,21 @@ async def iter_session(
             else:
                 search_history.pop(character_id, None)
 
+            from engine.webs import spin_web, trample_webs
+
+            web_request = re.fullmatch(
+                r"(?:i\s+)?(?:spin|build|weave)[_ ](?:a |the )?web(?:\s+(?:to the )?(\w+))?[.!?]?",
+                (intent.intent or "").strip(), re.IGNORECASE,
+            )
+
+            def record_silk_damage(start, end):
+                if not items or scene_geometry is None:
+                    return
+                height = getattr(scene_geometry.starting_positions.get(character_id), "z", 0.)
+                losses = trample_webs(cs, start, end, scene_geometry, items, height=height)
+                for key, loss in losses.items():
+                    attack_log.append(f"[WEB] {character_id} tore {key} for {loss:g} HP.")
+
             throw_request = re.fullmatch(
                 r"(?:i\s+)?(?:throw|hurl)\s+(.+?)\s+at\s+(.+?)[.!?]?",
                 (intent.intent or "").strip(), re.IGNORECASE,
@@ -7691,6 +7706,7 @@ async def iter_session(
                             current_positions[character_id] = stopped
                         else:
                             adjudication.new_position = None
+                        record_silk_damage(resolver_origin, adjudication.new_position)
                     # Apply hp damage immediately
                     for tid, dmg in adjudication.hp_damage.items():
                         if tid in characters:
@@ -7752,7 +7768,21 @@ async def iter_session(
                     engine_entry = _driftmoor_enter_doorway(
                         intent.intent, place, zone, scene_geometry, _ap, target_scene=crossing[1],
                     )
-            if engine_coordinate_move or engine_entry:
+            if web_request:
+                direction = (web_request.group(1) or "").lower()
+                height = (getattr(scene_geometry.starting_positions.get(character_id), "z", 0.)
+                          if scene_geometry else 0.)
+                intent.movement_target = intent.interaction_target = None
+                try:
+                    sheet = spin_web(character_id, cs.character, current_positions.get(character_id),
+                                     direction, scene_geometry, items, cs.condition, height=height)
+                except ValueError as error:
+                    adjudication = Adjudication(character_id, turn_num, approved=False, notes=str(error))
+                else:
+                    notes = f"Spun silk {direction}. Web strength is {sheet.state['web_hp']} HP."
+                    adjudication = Adjudication(character_id, turn_num, approved=True, notes=notes)
+                attack_log = [f"[WEB] {adjudication.notes}"]
+            elif engine_coordinate_move or engine_entry:
                 adjudication = Adjudication(character_id, turn_num, approved=True)
                 attack_log = []
             elif not use_resolver and not used_spell_resolver:
@@ -8088,6 +8118,7 @@ async def iter_session(
             if (
                 not use_resolver
                 and adjudication.approved
+                and not web_request
                 and player_target is not None
             ):
                 # Cross-zone routing: a straight line to a target in another
@@ -8305,6 +8336,7 @@ async def iter_session(
                         landed_x, landed_y, reached = _execute_movement_leg(
                             leg_origin, wtx, wty, remaining
                         )
+                        record_silk_damage(leg_origin, (landed_x, landed_y))
                         remaining -= math.hypot(
                             landed_x - leg_origin[0], landed_y - leg_origin[1]
                         )
@@ -8313,7 +8345,8 @@ async def iter_session(
                             break
                 else:
                     tx, ty = float(player_target[0]), float(player_target[1])
-                    _execute_movement_leg(origin, tx, ty, speed_ft)
+                    landed_x, landed_y, _ = _execute_movement_leg(origin, tx, ty, speed_ft)
+                    record_silk_damage(origin, (landed_x, landed_y))
 
             if (
                 _posture_requested is not None
@@ -9195,6 +9228,9 @@ async def iter_session(
 
         if game_time is not None:
             from engine.needs import advance_needs
+            from engine.webs import decay_webs
+
+            decay_webs(items, game_time.turn_duration)
 
             for cid in sorted(active_characters):
                 cs = characters[cid]
