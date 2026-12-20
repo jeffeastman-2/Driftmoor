@@ -23,6 +23,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from engine.world_db import authored_document_exists, read_authored_record, read_authored_text
 import matplotlib.patches as patches
 import matplotlib.pyplot as plt
 
@@ -86,7 +87,7 @@ _PANZOOM_JS = (
     r"function WD(e){var dx=Number(e.deltaX)||0,dy=Number(e.deltaY)||0;"
     r"return Math.abs(dy)>=Math.abs(dx)?dy:dx;}"
     r"s.addEventListener('wheel',function(e){e.preventDefault();if(window.__mapArtEditing)return;I();if(e.shiftKey){"
-    r"if(!(ii.length||id.length))return;var wd=WD(e);if(!wd)return;"
+    r"if(!(ii.length||id.length||ti.length))return;var wd=WD(e);if(!wd)return;"
     r"SIS(wd<0?1:-1);"
     r"return;}var p=P(e);var wd=WD(e);if(!wd)return;var f=ZF(wd);"
     r"var nw=Math.max(b[2]/20,v.w*f);f=nw/v.w;"
@@ -105,7 +106,7 @@ _PANZOOM_JS = (
     r"window.addEventListener('mouseup',function(){d=false;s.style.cursor=window.__mapArtEditing?'default':'grab';});"
     r"s.style.cursor='grab';"
     r"window.addEventListener('keydown',function(e){if(window.__mapArtEditing)return;"
-    r"if(!(ii.length||id.length))return;var t=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';"
+    r"if(!(ii.length||id.length||ti.length))return;var t=e.target&&e.target.tagName?e.target.tagName.toLowerCase():'';"
     r"if(t==='input'||t==='textarea')return;"
     r"if(e.key==='+'||e.key==='='||e.key===']'){I();SIS(1);e.preventDefault();}"
     r"else if(e.key==='-'||e.key==='_'||e.key==='['){I();SIS(-1);e.preventDefault();}"
@@ -211,14 +212,9 @@ def _zone_floor_uri(place_dir: "Path | None", zname: str) -> "str | None":
     return None
 
 
-def _load_visual_overlays(place_dir: "Path | None") -> list[dict]:
-    """Load optional positioned artwork from a place's ``VISUALS.md`` table."""
-    if place_dir is None:
-        return []
-    path = place_dir / "VISUALS.md"
-    if not path.is_file():
-        return []
-    lines = path.read_text(encoding="utf-8").splitlines()
+def parse_visual_overlays(text: str) -> list[dict]:
+    """Import positioned artwork with numeric dimensions and transforms."""
+    lines = text.splitlines()
     out: list[dict] = []
     for i, line in enumerate(lines[:-2]):
         if not line.strip().startswith("|") or "asset" not in line.lower():
@@ -243,12 +239,26 @@ def _load_visual_overlays(place_dir: "Path | None") -> list[dict]:
                 }
             except ValueError:
                 continue
-            asset_path = place_dir / rec["asset"]
-            rec["uri"] = _icon_data_uri(asset_path)
-            if rec["id"] and rec["uri"]:
+            if rec["id"] and rec["asset"]:
                 out.append(rec)
         break
     return out
+
+
+def _load_visual_overlays(place_dir: Path | None) -> list[dict]:
+    if place_dir is None:
+        return []
+    path = place_dir / "VISUALS.md"
+    records = read_authored_record(path, "visual_overlays")
+    if records is None:
+        if not authored_document_exists(path):
+            return []
+        records = parse_visual_overlays(read_authored_text(path))
+    return [
+        {**record, "uri": uri}
+        for record in records
+        if (uri := _icon_data_uri(place_dir / record["asset"]))
+    ]
 
 
 def _char_icon_uri(scenario_root: "Path | None", cid: str) -> "str | None":
@@ -317,11 +327,10 @@ def _zone_tooltip(zname: str, dest: str | None, scenario_root: Path | None) -> s
             title = ""
             try:
                 place_md = scenario_root / dest / "PLACE.md"
-                if place_md.exists():
-                    txt = place_md.read_text(encoding="utf-8")
-                    m = re.search(r"^#\s*PLACE\.md\s*[\-\u2014]\s*(.+)$", txt, re.MULTILINE)
-                    if m:
-                        title = m.group(1).strip()
+                if authored_document_exists(place_md) or place_md.is_file():
+                    from models.place_loader import load_place_record
+
+                    title = load_place_record(place_md)["name"]
             except Exception:  # noqa: BLE001 - tooltip enrichment is best-effort
                 title = ""
             _PLACE_TITLE_CACHE[key] = title
@@ -400,6 +409,20 @@ def _verts3(s: str) -> list[tuple[float, float, float]]:
         z = float(m.group(3)) if m.group(3) is not None else 0.0
         out.append((x, y, z))
     return out
+
+
+def load_map_geometry(path: Path) -> dict:
+    """Load the parsed map record for a world or parse standalone editor input."""
+    data = read_authored_record(path, "map")
+    if data is None:
+        return parse_geometry(read_authored_text(path))
+    for field in ("reveal_on_entry", "reveal_layout"):
+        data[field] = set(data[field])
+    for field in ("landmarks", "items", "starting_positions"):
+        data[field] = {name: tuple(value) for name, value in data[field].items()}
+    data["zones"] = {name: [tuple(point) for point in points]
+                     for name, points in data["zones"].items()}
+    return data
 
 
 def parse_geometry(text: str) -> dict:
@@ -553,26 +576,11 @@ def parse_geometry(text: str) -> dict:
             for verts in compute_venue_walls(g["zones"], _connection_xy)
         )
 
-    for cells in _table("Items"):
-        if cells[0].lower() == "id":
-            continue
-        if len(cells) >= 3:
-            try:
-                x, y = float(cells[1]), float(cells[2])
-            except ValueError:
-                continue
-            # Schema is `id | x | y | z | label` with an optional z; _table drops
-            # the empty z cell, so the label is always the LAST column. A trailing
-            # numeric cell means z is present but the label was omitted -> fall
-            # back to the humanized id (otherwise z, e.g. "6", became the label).
-            label = cells[0].replace("_", " ")
-            if len(cells) >= 4:
-                last = cells[-1]
-                try:
-                    float(last)
-                except ValueError:
-                    label = last
-            g["items"][cells[0]] = (x, y, label)
+    from models.contents_loader import _parse_geometry_items_table
+
+    for iid, row in _parse_geometry_items_table(text).items():
+        label = row["label"] or iid.replace("_", " ")
+        g["items"][iid] = (row["x"], row["y"], label)
 
     # Character placement is a scene concern: callers pass scene-resolved
     # ``start_positions`` into the renderers (which override ``starting_positions``
@@ -748,8 +756,7 @@ def render_map(
     start_positions: scene-resolved {char_id: (x, y)} to seed turn-0 markers
         (GEOMETRY is a pure stage and carries no placement)
     """
-    text = geometry_path.read_text(encoding="utf-8")
-    g = parse_geometry(text)
+    g = load_map_geometry(geometry_path)
     visited_places = load_visited_places_from_snapshots(snapshot_dir)
     for landmark, destination in list(g["landmark_destinations"].items()):
         if destination not in visited_places:
@@ -977,8 +984,7 @@ def render_interactive_map_html(
     Each character point includes a tooltip with character id, turn number,
     coordinates, and zone, so path progression can be inspected with mouse-over.
     """
-    text = geometry_path.read_text(encoding="utf-8")
-    g = parse_geometry(text)
+    g = load_map_geometry(geometry_path)
     visited_places = load_visited_places_from_snapshots(snapshot_dir)
     for landmark, destination in list(g["landmark_destinations"].items()):
         if destination not in visited_places:
@@ -1041,7 +1047,6 @@ def render_interactive_map_html(
     label_base = max(0.85, max(view_w, view_h) / 100.0)
     zone_label_size = round(label_base * 1.10, 2)
     landmark_label_size = round(label_base * 0.85, 2)
-    item_label_size = round(label_base * 0.78, 2)
 
     def _fmt_poly(points: list[tuple[float, float]]) -> str:
         return " ".join(f"{x:.2f},{-y:.2f}" for x, y in points)
@@ -1089,7 +1094,6 @@ def render_interactive_map_html(
         "svg{width:min(1200px,98vw);height:auto;border:1px solid #6f6a58;background:#d8cfb5;}"
         f".zone-label{{font-size:var(--zfs,{zone_label_size}px);font-weight:700;fill:#26251f;opacity:.82;paint-order:stroke;stroke:#e9e0c8;stroke-width:{line_scale * 1.6:.2f};}}"
         f".lm-label{{font-size:var(--lfs,{landmark_label_size}px);fill:#24231f;paint-order:stroke;stroke:#e9e0c8;stroke-width:{line_scale * 1.2:.2f};}}"
-        f".item-label{{font-size:var(--ifs,{item_label_size}px);fill:#5a4a10;font-style:italic;}}"
         "</style></head><body><div class='wrap'>"
     )
     safe_title = html.escape(title or geometry_path.parent.name.replace("_", " ").title())
@@ -1265,9 +1269,6 @@ def render_interactive_map_html(
             f"{x:.2f} {_flip_y(y):.2f})'>"
             f"<title>{html.escape(label)}</title></rect>"
         )
-        parts.append(
-            f"<text x='{x + 1.4:.2f}' y='{_flip_y(y) - 1.2:.2f}' class='item-label'>{html.escape(label)}</text>"
-        )
 
     parts.append("</svg></div>")
     parts.append(
@@ -1411,7 +1412,7 @@ def render_turn_slider_html(
     finds it. When omitted, only characters already recorded in the snapshots are
     seeded (so a scene-placed dormant entry never leaks by default).
     """
-    g = parse_geometry(geometry_path.read_text(encoding="utf-8"))
+    g = load_map_geometry(geometry_path)
     visited = {str(place).strip("/") for place in (visited_places or ())}
     for landmark, destination in list(g["landmark_destinations"].items()):
         if destination not in visited:
@@ -1420,12 +1421,11 @@ def render_turn_slider_html(
         name in g["landmark_destinations"] for name in g["landmarks"]
     )
     editable_start_ids = set(editable_start_characters or ())
-    # Runtime-created loose items (purchases subsequently dropped, disarmed
-    # weapons, etc.) have no authored GEOMETRY row. Add them to this render from
-    # their live Thing position; authored ids retain their authored marker.
+    # Loose Things use live positions, including items with authored markers.
+    authored_items = dict(g["items"])
     zone_names = {name.upper() for name in g["zones"]}
     for iid, detail in (item_details or {}).items():
-        if iid in g["items"] or not _item_is_loose(detail):
+        if not _item_is_loose(detail):
             continue
         pos = getattr(detail, "position", None)
         zone = str(getattr(detail, "zone", "") or "").upper()
@@ -1683,16 +1683,26 @@ def render_turn_slider_html(
     p.append("<!doctype html><html><head><meta charset='utf-8'>")
     p.append(f"<title>{safe_title} — turn map</title><style>")
     p.append("body{font-family:ui-sans-serif,system-ui,sans-serif;margin:0;"
-             "background:#f7f7f5;color:#111;}.wrap{padding:12px 14px;}"
-             "h1{font-size:14px;margin:0 0 6px;}"
-             ".ctl{display:flex;align-items:center;gap:10px;margin:6px 0 10px;"
-             "font-size:13px;}.ctl #sl{flex:1;}"
-             ".zctl{display:inline-flex;align-items:center;gap:6px;}"
+             "background:#f7f7f5;color:#111;}.wrap{padding:4px 6px;}"
+             ".ctl{display:flex;align-items:center;gap:5px;margin:0 0 4px;"
+             "min-height:28px;font-size:12px;white-space:nowrap;}"
+             ".ctl h1{font-size:13px;margin:0;min-width:0;max-width:32%;"
+             "overflow:hidden;text-overflow:ellipsis;}"
+             ".ctl #sl{flex:1;min-width:36px;margin:0;}"
+             "#rd{font-variant-numeric:tabular-nums;}"
+             "#mapTools{position:relative;}"
+             "#mapTools summary{cursor:pointer;padding:4px 3px;}"
+             ".tools-panel{position:absolute;z-index:10;right:0;top:100%;"
+             "display:grid;gap:5px;min-width:180px;padding:6px;background:#f7f7f5;"
+             "border:1px solid #c7c7c2;border-radius:4px;box-shadow:0 3px 8px #0002;}"
+             ".zctl{display:flex;align-items:center;gap:6px;}"
              ".zctl input{width:88px;}"
              ".hint{color:#555;font-size:12px;white-space:nowrap;}"
-             ".artctl{display:none;gap:4px}.artctl.on{display:inline-flex;}"
-             "svg{width:min(1100px,98vw);height:auto;border:1px solid #c7c7c2;"
-             "background:#0e0e12;}button{font:inherit;padding:3px 10px;cursor:pointer;}")
+             ".artctl{display:none;flex-wrap:wrap;gap:4px;margin-bottom:4px;font-size:12px;}"
+             ".artctl.on{display:flex;}"
+             "svg{display:block;box-sizing:border-box;width:min(1100px,100%);"
+             "height:auto;border:1px solid #c7c7c2;background:#0e0e12;}"
+             "button{font:inherit;padding:3px 6px;cursor:pointer;}")
     p.append(
         ".coord-readout{display:none;position:fixed;pointer-events:none;"
         "background:#111;color:#eee;font:12px/1.4 ui-monospace,monospace;"
@@ -1709,27 +1719,28 @@ def render_turn_slider_html(
     p.append(".deep-landmark-label{font-size:var(--lfs,1.7px);fill:#f0dfae;"
              "paint-order:stroke;stroke:#17140e;stroke-width:.3px;}")
     p.append("</style></head><body><div class='wrap'>")
-    p.append(f"<h1>{safe_title}</h1>")
-    p.append("<div class='ctl'><button id='play'>&#9654; Play</button>"
+    p.append(f"<div class='ctl'><h1 title='{safe_title}'>{safe_title}</h1>"
+             "<button id='play'>&#9654; Play</button>"
              "<button id='fit' title='Reset map view (key: F)'>Fit</button>"
+             f"<input id='sl' aria-label='Turn' type='range' min='0' max='{len(turn_list)-1}' "
+             f"value='{len(turn_list)-1}' step='1'>"
+             "<span id='rd'></span>"
+             "<button id='saveTerrain' style='display:none'>Save terrain</button>"
+             "<details id='mapTools'><summary>Tools</summary><div class='tools-panel'>"
              "<button id='refreshGeo' title='Re-read GEOMETRY.md from disk — picks up manual edits without exiting the scene'>Refresh scene</button>"
              "<button id='editArt' title='Move authored fixtures and initial NPC positions'>Edit layout</button>"
              "<button id='editTerrain' title='Drag road and river control points'>Edit terrain</button>"
-             "<button id='saveTerrain' style='display:none'>Save terrain</button>"
              + ("<label class='hint'><input id='showDeepLandmarks' type='checkbox' checked> Discovered landmarks</label>"
                 if has_discovered_landmarks else "") +
-             "<span id='artctl' class='artctl'><button id='rotL' title='Rotate counterclockwise'>↶</button>"
+             "<label class='zctl'><span class='hint'>Zoom speed</span>"
+             "<input id='zoomSpeed' type='range' min='5' max='40' value='15' step='1'>"
+             "<span class='hint' id='zoomSpeedVal'>15%</span></label>"
+             "<span class='hint'>Scroll to zoom · drag to pan · F to fit</span>"
+             "</div></details></div>"
+             "<div id='artctl' class='artctl'><button id='rotL' title='Rotate counterclockwise'>↶</button>"
              "<button id='rotR' title='Rotate clockwise'>↷</button><button id='smaller'>−</button>"
              "<button id='larger'>+</button><button id='copyVisuals'>Save layout</button>"
-             "<button id='copyGeometry'>Copy coordinates</button></span>"
-             "<span class='zctl'><span class='hint'>Zoom</span>"
-             "<input id='zoomSpeed' type='range' min='5' max='40' value='15' step='1'>"
-             "<span class='hint' id='zoomSpeedVal'>15%</span></span>"
-             f"<input id='sl' type='range' min='0' max='{len(turn_list)-1}' "
-             f"value='{len(turn_list)-1}' step='1'>"
-             "<span id='rd' style='min-width:70px;'></span>"
-             "<span class='hint'>wheel=zoom, drag=pan, F=fit</span>"
-             "</div>")
+             "<button id='copyGeometry'>Copy coordinates</button></div>")
     p.append("<div id='coordReadout' class='coord-readout'></div>")
     p.append(f"<svg id='map' viewBox='{view_x:.2f} {view_top:.2f} {view_w:.2f} {view_h:.2f}' "
              "preserveAspectRatio='xMidYMid meet'>")
@@ -1839,7 +1850,16 @@ def render_turn_slider_html(
     # items, and characters. The data attributes are the editor's source of
     # truth and can be copied back as a complete VISUALS.md table.
     for visual in _visual_overlays:
+        target = visual["target"]
+        detail = (item_details or {}).get(target)
+        if detail is not None and not _item_is_loose(detail):
+            continue
         x, y = visual["x"], visual["y"]
+        if detail is not None and target in authored_items and target in g["items"]:
+            original_x, original_y, _ = authored_items[target]
+            item_x, item_y, _ = g["items"][target]
+            x += item_x - original_x
+            y += item_y - original_y
         w, h = visual["width"], visual["height"]
         rotation = visual["rotation"]
         p.append(
@@ -1875,13 +1895,14 @@ def render_turn_slider_html(
         fill = "transparent" if painted else "#b9b9b9"
         radius = 1.8 if painted else 1.1 * sc
         deep_class = "deep-landmark" if name in g["landmark_destinations"] else ""
+        label_markup = "" if (name in _visual_targets or not painted) else (
+            f"<text class='deep-landmark-label' x='{x + 2.0*sc:.2f}' "
+            f"y='{fy(y) - 1.5*sc:.2f}'>{html.escape(label)}</text>")
         p.append(f"<g class='{deep_class}' data-reveal='{_elem_reveal(x, y)}' "
                  f"data-landmark='{html.escape(name)}' data-x='{x:.3f}' data-y='{y:.3f}'>"
                  f"<circle class='landmark-hit' cx='{x:.2f}' cy='{fy(y):.2f}' "
                  f"r='{radius:.2f}' fill='{fill}'>"
-                 f"<title>{html.escape(tip)}</title></circle>"
-                 f"<text class='deep-landmark-label' x='{x + 2.0*sc:.2f}' "
-                 f"y='{fy(y) - 1.5*sc:.2f}'>{html.escape(label)}</text></g>")
+                 f"<title>{html.escape(tip)}</title></circle>{label_markup}</g>")
     # Mechanical web sheets are scene items, with current durability in state.
     # These overlays show latest condition; historical creature tracks remain scrub-able.
     for _iid, detail in ((item_details or {}) if show_web_overlays else {}).items():
@@ -1935,9 +1956,10 @@ def render_turn_slider_html(
         zone = _containing_zone(x, y, g["zones"])
         painted_static = bool(
             not _item_is_pickable(detail) and zone and _zone_floors.get(zone))
-        label_markup = "" if (egg_sac or painted_static or authored_visual) else (
+        no_icon_label = painted_static and not authored_visual and not egg_sac
+        label_markup = (
             f"<text x='{x+1.8*sc:.2f}' y='{fy(y):.2f}' "
-            f"class='ilabel'>{html.escape(label)}</text>")
+            f"class='ilabel'>{html.escape(label)}</text>" if no_icon_label else "")
         p.append(f"<g data-reveal='{_elem_reveal(x, y)}' data-item='{html.escape(_iid)}' "
                  f"data-x='{x:.3f}' data-y='{y:.3f}'>{marker}"
                  f"{label_markup}</g>")
@@ -2015,7 +2037,13 @@ def render_turn_slider_html(
     p.append(f"const FRAMES={frames_js};const TURNS={json.dumps(turn_list)};"
              f"const ZONE_EDGES={zone_edges_js};const DEFEATED={json.dumps(defeated_frames)};const MATING={json.dumps(mating_frames)};const MATING_SEX={json.dumps(mating_sexes)};")
     p.append(
-        "const sl=document.getElementById('sl'),rd=document.getElementById('rd');"
+        "const sl=document.getElementById('sl'),rd=document.getElementById('rd'),"
+        "mapTools=document.getElementById('mapTools');"
+        "mapTools.addEventListener('toggle',()=>{window.__mapLastInteract=Date.now();});"
+        "document.addEventListener('pointerdown',e=>{"
+        "if(mapTools.open&&!mapTools.contains(e.target))mapTools.open=false;});"
+        "mapTools.addEventListener('keydown',e=>{if(e.key==='Escape'&&mapTools.open){"
+        "mapTools.open=false;mapTools.querySelector('summary').focus();}});"
         "function show(i){const t=TURNS[i];"
         "document.querySelectorAll('[data-reveal]').forEach(e=>{"
         "e.style.display=(+e.dataset.reveal<=t)?'':'none';});"
@@ -2059,7 +2087,7 @@ def render_turn_slider_html(
         # editing interaction, treat it as abandoned and resume reloading.
         p.append(
             f"setInterval(function(){{if(+sl.value>=TURNS.length-1&&"
-            f"(!window.__mapArtEditing||"
+            f"(!window.__mapArtEditing&&!mapTools.open||"
             f"(Date.now()-(window.__mapLastInteract||0))>60000)&&"
             f"(Date.now()-(window.__mapLastInteract||0))>2500)"
             f"{{location.reload();}}}},{int(live_refresh_secs) * 1000});")
@@ -2088,7 +2116,7 @@ def render_turn_slider_html(
         "if(!r.ok)throw new Error(await r.text());dirty=false;saveBtn.textContent='Saved';setTimeout(()=>saveBtn.textContent='Save layout',1200);return true;}"
         "catch(e){saveBtn.textContent='Save failed';console.error(e);return false;}}"
         "eb.onclick=async function(){window.__mapLastInteract=Date.now();if(editing&&dirty&&!(await save()))return;editing=!editing;window.__mapArtEditing=editing;"
-        "eb.textContent=editing?'Done editing':'Edit layout';"
+        "mapTools.open=false;eb.textContent=editing?'Done editing':'Edit layout';"
         "ctl.classList.toggle('on',editing);s.style.cursor=editing?'default':'grab';"
         "if(editing){sl.value=0;show(0);"
         "document.querySelectorAll('[data-reveal]').forEach(e=>{e.style.display='';});"
@@ -2146,7 +2174,7 @@ def render_turn_slider_html(
         "if(!r.ok)throw new Error(await r.text());dirty=false;save.textContent='Saved';setTimeout(()=>save.textContent='Save terrain',1200);return true;}"
         "catch(e){save.textContent='Save failed';console.error(e);return false;}}"
         "edit.onclick=async function(){window.__mapLastInteract=Date.now();if(editing&&dirty&&!(await persist()))return;editing=!editing;window.__mapArtEditing=editing;"
-        "edit.textContent=editing?'Done terrain':'Edit terrain';save.style.display=editing?'':'none';document.getElementById('editArt').disabled=editing;"
+        "mapTools.open=false;edit.textContent=editing?'Done terrain':'Edit terrain';save.style.display=editing?'':'none';document.getElementById('editArt').disabled=editing;"
         "groups.forEach(g=>g.style.display=editing?'':'none');handles.forEach(h=>h.style.cursor=editing?'move':'');};save.onclick=persist;"
         "handles.forEach(h=>h.addEventListener('mousedown',e=>{if(!editing)return;e.stopPropagation();let p=pt(e);drag={h:h,px:p.x,py:p.y,x:+h.getAttribute('cx'),y:+h.getAttribute('cy')};e.preventDefault();}));"
         "window.addEventListener('mousemove',e=>{if(!drag)return;window.__mapLastInteract=Date.now();let p=pt(e),x=drag.x+p.x-drag.px,y=drag.y+p.y-drag.py;"

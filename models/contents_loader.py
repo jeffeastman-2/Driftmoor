@@ -20,6 +20,10 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from engine.world_db import (
+    authored_document_paths, read_authored_record, read_authored_text,
+    read_item_catalog, read_item_definitions, read_item_placements,
+)
 from models.item import SIZE_KEYWORDS_FT, Interaction, Item
 from models.puzzle import PuzzleEffect, PuzzleSpec
 
@@ -559,7 +563,10 @@ def load_contents(path: Path) -> dict[str, Item]:
     The Item objects do NOT have ``position``, ``zone``, or ``label``
     populated — use ``load_contents_with_geometry`` for that.
     """
-    text = Path(path).read_text(encoding="utf-8")
+    imported = read_item_definitions(path)
+    if imported is not None:
+        return imported
+    text = read_authored_text(path)
     parsed = parse_contents_md(text)
     return parsed["items"]
 
@@ -569,17 +576,28 @@ def load_puzzles(path: Path) -> dict[str, PuzzleSpec]:
 
     Returns ``{puzzle_id: PuzzleSpec}`` (empty when the file has no puzzles).
     """
-    text = Path(path).read_text(encoding="utf-8")
-    return parse_puzzles(text)
+    definitions = read_authored_record(path, "puzzles")
+    if definitions is None:
+        return parse_puzzles(read_authored_text(path))
+    for spec in definitions.values():
+        for key in ("solve_effects", "reverse_effects"):
+            spec[key] = [PuzzleEffect(**effect) for effect in spec[key]]
+    return {key: PuzzleSpec(**spec) for key, spec in definitions.items()}
 
 
 def load_zone_puzzles(zones_dir: Path) -> dict[str, PuzzleSpec]:
     """Load and merge ``## Puzzles`` sections from ``zones/*.md``."""
     puzzles: dict[str, PuzzleSpec] = {}
-    for zone_path in sorted(Path(zones_dir).glob("*.md")):
-        for puzzle_id, spec in parse_puzzles(
-            zone_path.read_text(encoding="utf-8")
-        ).items():
+    zones_path = Path(zones_dir)
+    repo_root = Path(__file__).resolve().parent.parent
+    zone_paths = [
+        repo_root / doc for doc in authored_document_paths(zones_path)
+        if (repo_root / doc).parent == zones_path
+    ]
+    if not zone_paths:
+        zone_paths = sorted(zones_path.glob("*.md"))
+    for zone_path in sorted(zone_paths):
+        for puzzle_id, spec in load_puzzles(zone_path).items():
             if puzzle_id in puzzles:
                 raise ValueError(
                     f"Duplicate puzzle id {puzzle_id!r} across zone files"
@@ -591,8 +609,8 @@ def load_zone_puzzles(zones_dir: Path) -> dict[str, PuzzleSpec]:
 def _parse_geometry_items_table(geometry_text: str) -> dict[str, dict]:
     """Parse the ``## Items`` table out of a GEOMETRY.md.
 
-    Returns ``{item_id: {"x": float, "y": float, "z": float, "label": str}}``.
-    Header-driven so columns are read by NAME (id/x/y/z/label) — the optional
+    Rows contain coordinates, a label, and an optional Thing profile.
+    Header-driven so columns are read by NAME (id/x/y/z/label/thing) — the optional
     ``z`` column (height above the zone floor, blank = 0.0) can be present or
     absent and in any order. Empty cells are preserved positionally so a blank
     z doesn't shift the label. Defined here (rather than in geometry_loader) so
@@ -643,7 +661,8 @@ def _parse_geometry_items_table(geometry_text: str) -> dict[str, dict]:
             z = 0.0
         item_id = _cell("id")
         if item_id:
-            rows[item_id] = {"x": x, "y": y, "z": z, "label": _cell("label")}
+            rows[item_id] = {"x": x, "y": y, "z": z, "label": _cell("label"),
+                             "thing": _cell("thing") or _cell("furniture")}
     return rows
 
 
@@ -775,16 +794,22 @@ def load_zone_contents_with_geometry(
     Validates id parity with GEOMETRY.md's ``## Items`` table exactly like the
     legacy CONTENTS loader path.
     """
-    from models.space_time import Position  # local import to avoid cycle
-
     zones_path = Path(zones_dir)
-    zone_files = sorted(p for p in zones_path.glob("*.md") if p.is_file())
+    repo_root = Path(__file__).resolve().parent.parent
+    zone_files = [
+        repo_root / doc for doc in authored_document_paths(zones_path)
+        if (repo_root / doc).parent == zones_path
+    ]
+    if not zone_files:
+        zone_files = sorted(p for p in zones_path.glob("*.md") if p.is_file())
     if not zone_files:
         raise ValueError(f"No zone markdown files found under: {zones_path}")
 
     items: dict[str, Item] = {}
     for zone_file in zone_files:
-        parsed = parse_zone_md(zone_file.read_text(encoding="utf-8"))
+        parsed = read_item_definitions(zone_file)
+        if parsed is None:
+            parsed = parse_zone_md(read_authored_text(zone_file))
         for item_id, item in parsed.items():
             if item_id in items:
                 raise ValueError(
@@ -793,30 +818,7 @@ def load_zone_contents_with_geometry(
                 )
             items[item_id] = item
 
-    geometry_text = Path(geometry_path).read_text(encoding="utf-8")
-    geom_items = _parse_geometry_items_table(geometry_text)
-
-    zones_only = set(items) - set(geom_items)
-    geometry_only = set(geom_items) - set(items)
-    if zones_only:
-        raise ValueError(
-            f"Items in zones/*.md but not in GEOMETRY.md: {sorted(zones_only)}"
-        )
-    if geometry_only:
-        raise ValueError(
-            f"Items in GEOMETRY.md but not in zones/*.md: {sorted(geometry_only)}"
-        )
-
-    zone_at = getattr(scene_geometry, "zone_at", None) if scene_geometry else None
-    for item_id, item in items.items():
-        row = geom_items[item_id]
-        position = Position(row["x"], row["y"], row.get("z", 0.0))
-        item.position = position
-        item.label = row["label"]
-        if callable(zone_at):
-            item.zone = zone_at(position)
-
-    return items
+    return merge_item_geometry(items, geometry_path, scene_geometry, "zones/*.md")
 
 
 def load_contents_with_geometry(
@@ -827,9 +829,8 @@ def load_contents_with_geometry(
 ) -> dict[str, Item]:
     """Load a CONTENTS.md file and merge in spatial info from a GEOMETRY.md.
 
-    Parses both files, validates that the item id sets match exactly, and
-    returns ``{item_id: Item}`` with ``position``, ``label``, and (when
-    ``scene_geometry`` is provided) ``zone`` populated.
+    Validates IDs after instantiating catalog furniture and returns the
+    Items with their position, label, and zone populated.
 
     Args:
         contents_path: Path to a CONTENTS.md file.
@@ -837,32 +838,85 @@ def load_contents_with_geometry(
         scene_geometry: Optional ``SceneGeometry`` for zone resolution; when
             provided, ``item.zone`` is set via ``scene_geometry.zone_at``.
     """
-    from models.space_time import Position  # local import to avoid cycle
-
     items = load_contents(Path(contents_path))
-    geometry_text = Path(geometry_path).read_text(encoding="utf-8")
-    geom_items = _parse_geometry_items_table(geometry_text)
+    return merge_item_geometry(items, geometry_path, scene_geometry, "CONTENTS.md")
+
+
+def load_furniture_profiles():
+    """Read the authored furniture rows keyed by profile ID."""
+    rows = read_item_catalog("scenario/things/FURNITURE.md")
+    fields = ("name", "size_ft", "weight_lb", "anchored", "affordances", "weapon")
+    return {
+        row["id"]: [row[field] for field in fields]
+        + ([row["surface_height_ft"]] if "surface_height_ft" in row else [])
+        for row in rows
+    }
+
+
+def merge_item_geometry(items, geometry_path, scene_geometry, contents_name="contents"):
+    """Resolve catalog references and place all scene Things by ID."""
+    from models.space_time import Position
+
+    geom_items = read_item_placements(geometry_path)
+    if geom_items is None:
+        geom_items = _parse_geometry_items_table(read_authored_text(geometry_path))
+    furniture_rows = {}
+    for iid, row in geom_items.items():
+        reference = row["thing"]
+        if not reference:
+            continue
+        kind, separator, profile = reference.partition(":")
+        if not separator:
+            # Pre-Thing geometry used bare furniture profile IDs.
+            kind, profile = "furniture", kind
+        if not profile or kind not in {"furniture", "weapon"}:
+            raise ValueError(f"Invalid Thing profile {reference!r} for {iid!r}")
+        if kind == "furniture":
+            furniture_rows[iid] = profile
+        else:
+            item = items.setdefault(iid, Item(id=iid, description=row["label"]))
+            item.pickable = True
+            item.weapon_spec = item.weapon_spec or profile
+
+    if furniture_rows:
+        catalog = load_furniture_profiles()
+        for iid, profile in furniture_rows.items():
+            if profile not in catalog:
+                raise ValueError(f"Unknown furniture profile {profile!r} for {iid!r}")
+            name, size, weight, anchored, affordances, weapon, *surface = catalog[profile]
+            item = items.setdefault(iid, Item(id=iid, description=name))
+            item.size_ft = item.size_ft or float(size)
+            item.weight_lb = item.weight_lb or float(weight)
+            item.pickable = not _parse_bool(anchored)
+            item.affordances.update(affordances.split(", "))
+            item.weapon_spec = item.weapon_spec or (weapon if weapon != "-" else None)
+            item.furniture_profile = profile
+            if surface and surface[0] != "-":
+                item.surface_height_ft = float(surface[0])
+            elif not surface and profile == "table":
+                # Existing snapshots used an implicit 30-inch table surface.
+                from models.thing import SUPPORTS_ITEMS
+
+                item.affordances.add(SUPPORTS_ITEMS)
+                item.surface_height_ft = 2.5
 
     contents_only = set(items) - set(geom_items)
     geometry_only = set(geom_items) - set(items)
     if contents_only:
         raise ValueError(
-            f"Items in CONTENTS.md but not in GEOMETRY.md: {sorted(contents_only)}"
+            f"Items in {contents_name} but not in GEOMETRY.md: {sorted(contents_only)}"
         )
     if geometry_only:
         raise ValueError(
-            f"Items in GEOMETRY.md but not in CONTENTS.md: {sorted(geometry_only)}"
+            f"Items in GEOMETRY.md but not in {contents_name}: {sorted(geometry_only)}"
         )
 
-    zone_at = getattr(scene_geometry, "zone_at", None) if scene_geometry else None
-
-    for item_id, item in items.items():
-        row = geom_items[item_id]
-        # z = height above the zone floor (default 0.0 on the floor).
-        position = Position(row["x"], row["y"], row.get("z", 0.0))
+    zone_at = getattr(scene_geometry, "zone_at", None)
+    for iid, item in items.items():
+        row = geom_items[iid]
+        position = Position(row["x"], row["y"], row["z"])
         item.position = position
         item.label = row["label"]
         if callable(zone_at):
             item.zone = zone_at(position)
-
     return items

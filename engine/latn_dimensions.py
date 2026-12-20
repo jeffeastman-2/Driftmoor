@@ -110,7 +110,7 @@ CURRENCY_DIMS: tuple[str, ...] = ("currency",)
 # World-axis direction semantics for adverbial movement words (north/east/etc.)
 # and explicit linear-distance units (ft/feet/foot).
 SPATIAL_DIMS: tuple[str, ...] = (
-    "locx", "locy", "locz", "unit_ft",
+    "locx", "locy", "locz", "unit_ft", "surface_on",
 )
 
 # Character.faction is a closed set (see models/character.py:24).

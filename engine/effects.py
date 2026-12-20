@@ -58,6 +58,8 @@ def apply_effect(cs, effect) -> Optional[str]:
         ext = getattr(cond, "extensions", None)
         if ext is not None and name:
             ext[name] = round(max(0.0, min(1.0, ext.get(name, 0.0) + delta)), 4)
+            if ext[name] < 1.0:
+                getattr(cond, "need_damage_minutes", {}).pop(name, None)
             return f"{name} {delta:+.2f}"
         return None
 
@@ -74,13 +76,19 @@ def apply_effect(cs, effect) -> Optional[str]:
     return None
 
 
-def apply_thing_effects(cs, thing) -> list[str]:
+def apply_thing_effects(cs, thing, *, consume_verb: str = "") -> list[str]:
     """Apply every character-borne Effect a ``thing`` carries onto the character
     (used when a consumable is eaten/drunk). Source-agnostic — a mundane and an
     arcane effect of the same kind land identically. Returns the narration notes
     for the effects that took hold."""
     notes: list[str] = []
-    for effect in (getattr(thing, "effects", None) or []):
+    authored = list(getattr(thing, "effects", None) or [])
+    need = {"eat": "hunger", "drink": "thirst"}.get(consume_verb)
+    if need and not any(e.kind == "stat" and e.payload.get("name") == need for e in authored):
+        from models.thing import Effect
+
+        authored.append(Effect(kind="stat", payload={"name": need, "delta": -0.25}))
+    for effect in authored:
         note = apply_effect(cs, effect)
         if note:
             notes.append(note)

@@ -178,3 +178,34 @@ def test_authored_character_spell_names_are_world_vocabulary():
         ability="INT", known=[Spell(name="Minor Illusion", level=0)])
     lex = build_driftmoor_lexicon([caster], [])
     assert not _tok_map(lex, "cast minor illusion")["minor illusion"].isa("unknown")
+
+
+@pytest.mark.parametrize("preposition", [
+    "out of", "on top of", "inside of", "in front of", "next to", "across from",
+])
+def test_compound_preposition_survives_in_parsed_phrase(preposition):
+    from engine.latn import LATNLayerExecutor, use_lexicon
+    from engine.latn_integration import build_context
+    from models.thing import Thing
+
+    items = {name: Thing(name, label=name) for name in ("dagger", "chest")}
+    lexicon, adapter = build_context(items, {}, "")
+    assert _tok_map(lexicon, f"the dagger {preposition} the chest")[preposition].isa("prep")
+
+    with use_lexicon(lexicon):
+        result = LATNLayerExecutor(adapter).execute_layer3(
+            f"the dagger {preposition} the chest"
+        )
+    assert any(pp.printString() == f"{preposition} <chest >" for pp in result.prepositional_phrases)
+
+
+def test_authored_catalog_words_parse_without_live_instances():
+    from engine.latn_integration import build_context
+    from engine.latn_resolver import resolve_world_query
+
+    lexicon, adapter = build_context({}, {}, "")
+    query = resolve_world_query("is there a lantern on a stool?", lexicon=lexicon, adapter=adapter)
+
+    assert query is not None
+    assert query.kind == "surface_existence"
+    assert query.focus_entity is None

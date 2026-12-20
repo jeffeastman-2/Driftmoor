@@ -24,7 +24,7 @@ from models.item import Interaction, Item
 
 
 def build_context(items: dict, characters: dict, actor_zone: str,
-                  scene_geometry=None, venues=None, catalog=None):
+                  scene_geometry=None, venues=None, catalog=None, *, recent_item_id=None):
     """Build (lexicon, adapter) for LATN resolution this turn.
 
     ``characters`` values may be CharacterSession or Character — both the
@@ -67,6 +67,12 @@ def build_context(items: dict, characters: dict, actor_zone: str,
         venues=venue_list, catalog=catalog_list,
         landmarks=(getattr(scene_geometry, "landmarks", {}) or {})
         if scene_geometry is not None else {})
+    from models.thing import CONSUMED
+
+    recent = context_items.get(recent_item_id)
+    if (recent is not None and getattr(getattr(recent, "carry", None), "location", None) != CONSUMED
+            and (not actor_zone or (recent.zone or "").casefold() == actor_zone.casefold())):
+        adapter.remember_item(recent)
     return lexicon, adapter
 
 
@@ -115,6 +121,46 @@ def resolve_query(intent_text, items, characters, actor_zone, catalog,
     if len(query_text) >= 2 and query_text[0] in {'"', '“'} and query_text[-1] in {'"', '”'}:
         query_text = query_text[1:-1].strip()
     query_text = query_text.rstrip("?!.").strip().lower()
+
+    # The lodging catalog can quote room rates. That inquiry is separate
+    # from handing over an item or assigning a particular guest room.
+    lodging_query = re.sub(r"^(?:hello|hi|hey)[,!.]\s*", "", query_text)
+    if re.fullmatch(
+        r"(?:(?:can|could|may) i (?:get|have|rent)|i['’]?d like) "
+        r"(?:a |an |the )?(?:room|guest room)(?: for the night)?",
+        lodging_query,
+    ):
+        lodgings = [
+            entry for entry in (catalog or ())
+            if entry.is_nightly_lodging and entry.listed_price_cp is not None
+        ]
+        if lodgings:
+            rates = ", ".join(f"{e.name} ({format_coins(e.listed_price_cp)})" for e in lodgings)
+            return f"Lodging rates: {rates}."
+
+    # The SQ parser can lose the complement in "anything to eat". Match
+    # these menu shapes before named-product grounding and filter by affordance.
+    from models.thing import DRINKABLE, EDIBLE
+
+    for noun, verb, affordance in (("food", "eat", EDIBLE), ("drinks?", "drink", DRINKABLE)):
+        if re.fullmatch(
+            rf"(?:do you have (?:any {noun}|(?:anything|something) to {verb})"
+            rf"|what do you have to {verb})(?: here)?",
+            query_text,
+        ):
+            goods = [
+                entry for entry in (catalog or ())
+                if affordance in entry.affordances and entry.listed_price_cp is not None
+                and entry.category != "service" and not entry.is_nightly_lodging
+            ]
+            label = "food" if affordance == EDIBLE else "drinks"
+            if not goods:
+                return (
+                    "No food is listed for sale here." if affordance == EDIBLE
+                    else "No drinks are listed for sale here."
+                )
+            menu = ", ".join(f"{e.name} ({format_coins(e.listed_price_cp)})" for e in goods)
+            return f"{label.capitalize()} available: {menu}."
 
     lexicon, adapter = build_context(
         items or {}, characters or {}, actor_zone or "", scene_geometry,
@@ -228,7 +274,7 @@ def resolve_response(intent_text, characters, actor_zone):
 
 
 def resolve_venue_transition(intent_text, characters, actor_zone, venues,
-                             scene_geometry=None):
+                             scene_geometry=None, *, standalone=False):
     """LATN venue-transition resolution. Returns ``("enter", scene_name)`` when
     an enter intent grounds a unique child venue, ``("leave", None)`` for an
     exit intent, or ``None`` (not a crossing intent, or the venue name grounded
@@ -238,7 +284,7 @@ def resolve_venue_transition(intent_text, characters, actor_zone, venues,
     lexicon, adapter = build_context(
         {}, characters or {}, actor_zone or "", scene_geometry, venues=venues)
     res = latn_resolver.resolve_venue_action(
-        intent_text or "", lexicon=lexicon, adapter=adapter)
+        intent_text or "", lexicon=lexicon, adapter=adapter, standalone=standalone)
     if res is None:
         return None
     kind, ent = res
@@ -269,6 +315,7 @@ def resolve_item_interaction(
     characters: Optional[dict],
     character_zone: Optional[str],
     scene_geometry=None,
+    recent_item_id=None,
 ) -> Optional[Tuple[Item, Interaction]]:
     """LATN-first resolution with shallow fallback.
 
@@ -277,10 +324,31 @@ def resolve_item_interaction(
     ``scene_geometry`` (its zones/landmarks feed the lexicon). When
     items/characters are missing it is exactly the shallow resolver.
     """
+    if items:
+        # Possession verbs must resolve the named Thing even when it has no
+        # authored Interaction (runtime-dropped kit items generally do not).
+        # Do this before LATN's generic examine fallback can mask "take".
+        from engine.verb_resolver import _match_item, detect_transfer_verb
+        transfer_verb = detect_transfer_verb(intent_text or "")
+        if transfer_verb is not None:
+            item = _match_item(
+                interaction_target or intent_text or "",
+                items,
+                character_zone,
+            )
+            if item is not None:
+                from models.item import Interaction
+                return item, Interaction(
+                    verb=transfer_verb,
+                    aliases=[],
+                    condition="",
+                    response="",
+                )
+
     if items and characters:
         from engine import latn_resolver
         lexicon, adapter = build_context(
-            items, characters, character_zone or "", scene_geometry,
+            items, characters, character_zone or "", scene_geometry, recent_item_id=recent_item_id,
         )
         return latn_resolver.resolve_item_interaction(
             intent_text,
@@ -305,6 +373,7 @@ def infer_interaction_target(
     characters: Optional[dict],
     character_zone: Optional[str],
     scene_geometry=None,
+    *, recent_item_id=None,
 ) -> Optional[str]:
     """LATN-first interaction-target inference, shallow fallback.
 
@@ -319,7 +388,7 @@ def infer_interaction_target(
     if items and characters:
         from engine import latn_resolver
         lexicon, adapter = build_context(
-            items, characters, character_zone or "", scene_geometry,
+            items, characters, character_zone or "", scene_geometry, recent_item_id=recent_item_id,
         )
         # Only an INTERACTION/transfer verb's object is an interaction target;
         # a movement verb's grounded NP is a destination, not something to

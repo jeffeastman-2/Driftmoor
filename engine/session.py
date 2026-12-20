@@ -28,6 +28,10 @@ from types import SimpleNamespace
 from typing import AsyncIterator, Optional, TYPE_CHECKING
 
 from engine.initiative import roll_initiative
+from engine.world_db import (
+    authored_document_exists,
+    authored_document_paths,
+)
 from engine.player_router import RoleContext, ActionIntent, CharacterOutput
 from engine.scene_manager import TurnCycle, TurnResult, RoleSet, CharacterTurnResult
 from engine.dm_agent import Adjudication, Narration
@@ -105,6 +109,7 @@ class CharacterSession:
     # Python-owned episodic memory used to reinforce continuity in prompts.
     episodic_memory: list[str] = field(default_factory=list)
     recent_interactions: list[str] = field(default_factory=list)
+    recent_item_id: str | None = None
     # People this character has encountered, keyed by stable character id.
     # Unlike the scene cast, this survives transitions and checkpoint reloads.
     known_people: dict[str, str] = field(default_factory=dict)
@@ -1789,50 +1794,23 @@ _DRIFTMOOR_PLACES_ROOT = _WORLD_PLACES_ROOT / "driftmoor"
 
 
 def _scene_header_aliases(place_file: Path) -> tuple[str, ...]:
-    aliases: list[str] = []
+    from models.place_loader import load_place_record
+
     try:
-        text = place_file.read_text(encoding="utf-8")
+        return _scene_aliases(load_place_record(place_file)["title"])
     except OSError:
         return ()
-    m = re.search(r"^#\s+(.+)$", text, re.MULTILINE)
-    if m:
-        aliases.extend(_scene_aliases(m.group(1)))
-    return tuple(aliases)
 
 
 def _place_identity_metadata(place_file: Path) -> tuple[str, tuple[str, ...]]:
-    """Return explicit ``(type, aliases)`` from a PLACE.md identity section.
+    """Return the authored venue category and explicit aliases."""
+    from models.place_loader import load_place_record
 
-    Directory slugs remain stable technical ids. These fields own the
-    player-facing category and vocabulary, so a place can be renamed or gain
-    colloquial names without moving files. Legacy-derived aliases are still
-    appended by ``_scene_node_from_place_file`` during migration.
-    """
     try:
-        text = place_file.read_text(encoding="utf-8")
+        place = load_place_record(place_file)
     except OSError:
         return "", ()
-    match = re.search(
-        r"^## Place Identity\s*$\n(.*?)(?=^## |\Z)",
-        text,
-        re.MULTILINE | re.DOTALL,
-    )
-    if not match:
-        return "", ()
-    fields: dict[str, str] = {}
-    for key, value in re.findall(
-        r"^\s*-\s*\*\*(.+?):\*\*\s*(.*?)\s*$",
-        match.group(1),
-        re.MULTILINE,
-    ):
-        fields[key.strip().lower()] = value.strip()
-    place_type = fields.get("type", "").lower()
-    aliases = tuple(
-        alias.strip().lower()
-        for alias in fields.get("aliases", "").split(",")
-        if alias.strip()
-    )
-    return place_type, tuple(dict.fromkeys(aliases))
+    return place["type"], tuple(dict.fromkeys(place["aliases"]))
 
 
 def _place_path_from_place_file(place_file: Path) -> str:
@@ -1871,34 +1849,15 @@ def _driftmoor_connection_aliases() -> dict[str, tuple[str, ...]]:
     ``rooming house`` aliases so natural enter-phrasing resolves correctly.
     """
     out: dict[str, set[str]] = {}
-    if not _WORLD_PLACES_ROOT.exists():
-        return {}
+    repo_root = Path(__file__).resolve().parent.parent
+    geom_files = [
+        repo_root / doc for doc in authored_document_paths("scenario/places")
+        if Path(doc).name == "GEOMETRY.md"
+    ]
+    from engine.map_renderer import load_map_geometry
 
-    for geom_file in sorted(_WORLD_PLACES_ROOT.glob("**/GEOMETRY.md")):
-        try:
-            text = geom_file.read_text(encoding="utf-8")
-        except OSError:
-            continue
-
-        m = re.search(r"##\s+Connections\b(.*?)(?=\n##\s+\w|\Z)", text, re.DOTALL)
-        if not m:
-            continue
-
-        for raw in m.group(1).splitlines():
-            line = raw.strip()
-            if not line.startswith("|"):
-                continue
-            cells = [c.strip() for c in line.strip("|").split("|")]
-            if len(cells) < 4:
-                continue
-            name, dest = cells[0], cells[3]
-            if not name or not dest:
-                continue
-            if name.lower() == "name" or dest.lower() == "destination":
-                continue
-            if re.fullmatch(r"-+", name.replace(" ", "")):
-                continue
-
+    for geom_file in sorted(geom_files):
+        for name, _x, _y, dest in load_map_geometry(geom_file)["connections"]:
             dest_norm = dest.lower().strip().strip("/")
             if not dest_norm.startswith("places/"):
                 continue
@@ -1918,10 +1877,13 @@ def _driftmoor_connection_aliases() -> dict[str, tuple[str, ...]]:
 @lru_cache(maxsize=1)
 def _driftmoor_place_registry() -> tuple[_SceneNode, ...]:
     nodes: list[_SceneNode] = []
-    if not _WORLD_PLACES_ROOT.exists():
-        return tuple(nodes)
     conn_aliases = _driftmoor_connection_aliases()
-    for place_file in sorted(_WORLD_PLACES_ROOT.glob("**/PLACE.md")):
+    repo_root = Path(__file__).resolve().parent.parent
+    place_files = [
+        repo_root / doc for doc in authored_document_paths("scenario/places")
+        if Path(doc).name == "PLACE.md"
+    ]
+    for place_file in sorted(place_files):
         node = _scene_node_from_place_file(place_file)
         if node.place_path:
             extra = conn_aliases.get(node.place_path.lower().strip("/"), ())
@@ -2044,34 +2006,13 @@ def _entry_point_from_target_geometry(
 
     rel = target.removeprefix("places").strip("/")
     geom_path = _WORLD_PLACES_ROOT / rel / "GEOMETRY.md" if rel else _WORLD_PLACES_ROOT / "GEOMETRY.md"
-    if not geom_path.exists():
+    if not authored_document_exists(geom_path):
         return None
 
-    try:
-        text = geom_path.read_text(encoding="utf-8")
-    except OSError:
-        return None
+    from engine.map_renderer import load_map_geometry
 
-    m = re.search(r"##\s+Connections\b(.*?)(?=\n##\s+\w|\Z)", text, re.DOTALL)
-    if not m:
-        return None
-
-    for raw in m.group(1).splitlines():
-        line = raw.strip()
-        if not line.startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) < 4:
-            continue
-        name, x_s, y_s, dest = cells[0], cells[1], cells[2], cells[3]
-        if not name or name.lower() == "name":
-            continue
+    for _name, x, y, dest in load_map_geometry(geom_path)["connections"]:
         if dest.lower().strip().strip("/") != source:
-            continue
-        try:
-            x = float(x_s)
-            y = float(y_s)
-        except ValueError:
             continue
         z = (scene_geometry.zone_at(Position(x, y, 0.0)) or "").upper()
         # Parent connection rows historically use the building footprint's
@@ -2210,15 +2151,10 @@ def _place_source_connections(source_place_path: str) -> tuple[tuple[str, str, f
     rel = source.removeprefix("places").strip("/")
     geom_path = (_WORLD_PLACES_ROOT / rel / "GEOMETRY.md") if rel \
         else (_WORLD_PLACES_ROOT / "GEOMETRY.md")
-    if not geom_path.exists():
+    if not authored_document_exists(geom_path):
         return ()
-    try:
-        text = geom_path.read_text(encoding="utf-8")
-    except OSError:
-        return ()
-    m = re.search(r"##\s+Connections\b(.*?)(?=\n##\s+\w|\Z)", text, re.DOTALL)
-    if not m:
-        return ()
+    from engine.map_renderer import load_map_geometry
+
     source_node = next(
         (node for node in _driftmoor_place_registry()
          if node.place_path == source),
@@ -2226,16 +2162,7 @@ def _place_source_connections(source_place_path: str) -> tuple[tuple[str, str, f
     )
     parent_path = source_node.parent_place_path if source_node else ""
     out: list[tuple[str, str, float, float]] = []
-    for raw in m.group(1).splitlines():
-        line = raw.strip()
-        if not line.startswith("|"):
-            continue
-        cells = [c.strip() for c in line.strip("|").split("|")]
-        if len(cells) < 4:
-            continue
-        name, x_s, y_s, dest = cells[0], cells[1], cells[2], cells[3]
-        if not name or name.lower() == "name":
-            continue
+    for name, x, y, dest in load_map_geometry(geom_path)["connections"]:
         dest_norm = dest.lower().strip().strip("/")
         if (
             not dest_norm.startswith("places/")
@@ -2243,10 +2170,7 @@ def _place_source_connections(source_place_path: str) -> tuple[tuple[str, str, f
         ):
             continue
         child = dest_norm.rsplit("/", 1)[-1]
-        try:
-            out.append((child, name, float(x_s), float(y_s)))
-        except ValueError:
-            continue
+        out.append((child, name, x, y))
     return tuple(out)
 
 
@@ -2272,6 +2196,8 @@ def _driftmoor_enter_doorway(
     actor_zone: str,
     scene_geometry: "SceneGeometry | None",
     actor_position: Optional[tuple] = None,
+    *,
+    target_scene: str | None = None,
 ) -> Optional[tuple[str, tuple[float, float, str]]]:
     """For an "enter <child>" intent, return ``(target_scene, (x, y, zone))`` of
     the child venue's authored doorway in the current scene, so the turn loop can
@@ -2279,8 +2205,9 @@ def _driftmoor_enter_doorway(
     arrival. Returns None when the intent isn't a doorway-gated entry — an exit,
     a non-Driftmoor scene, or a child with no authored doorway (those keep the
     legacy immediate transition)."""
-    target_scene = _infer_driftmoor_venue_transition(
-        intent_text, current_place_path, actor_zone, actor_position)
+    if target_scene is None:
+        target_scene = _infer_driftmoor_venue_transition(
+            intent_text, current_place_path, actor_zone, actor_position)
     if target_scene is None:
         return None
     # Only explicit outgoing venue connections are doorway-gated; exits back
@@ -3056,20 +2983,15 @@ def _answer_place_definition_question(
         return None
 
     place_file = _DRIFTMOOR_PLACES_ROOT / Path(node.place_path).relative_to("places/driftmoor") / "PLACE.md"
+    from models.place_loader import load_place_record
+
     try:
-        authored = place_file.read_text(encoding="utf-8")
+        place = load_place_record(place_file)
     except OSError:
         return None
-    header = re.search(r"^#\s+(?:PLACE\.md\s+[—-]\s*)?(.+?)\s*$", authored, re.MULTILINE)
-    label = (header.group(1).strip() if header else node.scene_name.replace("_", " ").title())
-    section = re.search(
-        r"^## Description and Atmosphere\s*$\n(.*?)(?=^## |\Z)",
-        authored, re.MULTILINE | re.DOTALL,
-    )
-    prose = ""
-    if section:
-        prose = re.split(r"\n\s*\n", section.group(1).strip(), maxsplit=1)[0].strip()
-        prose = re.sub(r"\s+", " ", prose)
+    label = place["name"] or place["title"] or node.scene_name.replace("_", " ").title()
+    prose = re.split(r"\n\s*\n", place["description"], maxsplit=1)[0].strip()
+    prose = re.sub(r"\s+", " ", prose)
     kind = node.place_type.replace("_", " ").strip()
     lead = f"{label} is a {kind}." if kind else f"{label} is a place in Driftmoor."
     return f"{lead} {prose}".strip()
@@ -3163,6 +3085,10 @@ def _answer_perception_question(
     )
     query = latn_resolver.resolve_world_query(
         intent_text or "", lexicon=lexicon, adapter=adapter)
+    if query is not None and query.kind == "surface_existence":
+        if query.focus_entity is None:
+            return "No. Nothing matching that description is on the specified surface."
+        return f"Yes. The {query.focus_entity.name} is on {query.surface_entity.name}."
     if query is None or query.kind not in {"perception_list", "perception_target"}:
         return None
     records = _visible_query_points(
@@ -3374,6 +3300,25 @@ def _infer_character_destination(
     return None
 
 
+def _numbered_room_destination(intent_text, scene_geometry):
+    """Resolve an explicit room number to its authored doorway."""
+    if scene_geometry is None:
+        return None
+    match = re.fullmatch(
+        r"(?:i\s+)?(?:go|move|walk|head|return)\s+(?:to|towards?)\s+"
+        r"(?:the\s+)?(?:guest\s+)?room\s+(?:no\.?\s*|#\s*)?(\d+)"
+        r"(?:\s+door)?[.!?]?",
+        (intent_text or "").strip(), re.IGNORECASE,
+    )
+    if match is None:
+        return None
+    number = int(match[1])
+    for name, position in scene_geometry.landmarks.items():
+        if name.casefold() in {f"guest_room_{number}_door", f"room_{number}_door"}:
+            return position.x, position.y, ""
+    return None
+
+
 def _infer_movement_destination(
     intent_text: str,
     scene_geometry: Optional[SceneGeometry],
@@ -3398,6 +3343,10 @@ def _infer_movement_destination(
     """
     if scene_geometry is None or my_pos is None:
         return None
+    room_door = _numbered_room_destination(intent_text, scene_geometry)
+    if room_door is not None:
+        return room_door
+
     words = _dest_tokens(intent_text)
     if not words or not (words & _MOVE_CUE_WORDS):
         return None
@@ -3779,6 +3728,33 @@ def _build_context(
 # Combat resolver helpers
 # ---------------------------------------------------------------------------
 
+def _resolve_throw_operands(request, cs, characters, positions, active_characters):
+    """Resolve a throw only against weapons in hand and an explicitly named actor."""
+    from engine.combat_resolver import _weapon_name_tokens
+    from engine.loadout import wielded_weapons
+    from engine.verb_resolver import _normalize_target
+
+    object_name = _normalize_target(request[1])
+    target_name = _normalize_target(request[2])
+    throwable = [weapon for weapon in wielded_weapons(cs)
+                 if "thrown" in (weapon.properties or [])]
+    weapons = [weapon for weapon in throwable if object_name in _weapon_name_tokens(weapon)]
+    if not weapons:
+        weapons = [weapon for weapon in throwable
+                   if re.sub(r"\s+\d+$", "", weapon.name.casefold()) == object_name]
+    if len(weapons) != 1:
+        return None, None, f"Choose a single throwable weapon you have in hand for {object_name}."
+    targets = [
+        cid for cid, target in characters.items()
+        if cid in active_characters and cid in positions and target is not cs
+        and target_name in {cid.casefold(), target.character.name.casefold(),
+                            (target.scene_handle or "").casefold()}
+    ]
+    if len(targets) != 1:
+        return None, None, f"Cannot identify a single target named {request[2]}."
+    return weapons[0], targets[0], None
+
+
 def _intent_is_attack(intent_text: str) -> bool:
     """Return True if the Player-Left intent string describes an attack action.
 
@@ -4068,6 +4044,8 @@ def _handle_item_transfer(
     cs: "CharacterSession",
     authored_response: Optional[str],
     recipient_override: Optional[str] = None,
+    drop_surface=None,
+    pickup_followup=None,
 ) -> None:
     """Apply a take/drop/give possession change and log the outcome.
 
@@ -4114,6 +4092,32 @@ def _handle_item_transfer(
                 None,
             )
             return
+        if getattr(item_obj, "furniture_profile", ""):
+            from engine.loadout import furniture_lift_limit
+
+            if not item_obj.pickable or item_obj.weight_lb > furniture_lift_limit(cs):
+                _emit(
+                    f"[ITEM-TRANSFER] {character_id} cannot lift {label}. "
+                    "Describe the failed attempt. Leave the item in place.",
+                    f"{actor_handle} is unable to lift the {label}.",
+                    None,
+                )
+                return
+        from engine import manipulation
+        from models.thing import DRINKABLE
+        from engine.latn_integration import build_context
+        from engine.latn_resolver import (
+            _canonical_verb, _resolve_recipient, parse_pickup_sequence,
+            resolve_deferred_item, resolve_followup_destination,
+        )
+        from engine.verb_resolver import authored_transfer_response
+
+        if pickup_followup is None and manipulation.can_wear(item_obj):
+            lexicon, adapter = build_context({item_obj.id: item_obj}, {}, actor_zone)
+            sequence = parse_pickup_sequence(intent_text, lexicon=lexicon, adapter=adapter)
+            if sequence is not None and sequence[0] is item_obj:
+                pickup_followup = (adapter, sequence[1])
+
         # Taking unclaimed loot makes you its owner; a thing someone else owns
         # keeps its owner (possession without ownership — theft is Phase 6).
         transfer_thing(
@@ -4160,6 +4164,46 @@ def _handle_item_transfer(
             )
             if not in_hand:
                 loadout.stow_item(cs, item_obj.id)  # no-op safety; keep in pack
+        if item_obj.holder != character_id or pickup_followup is None:
+            return
+        adapter, followup = pickup_followup
+        adapter.remember_item(item_obj)
+        target = resolve_deferred_item(followup)
+        if target is not item_obj:
+            return
+        verb = _canonical_verb(followup)
+        if verb in {"give", "drop"}:
+            recipient = _resolve_recipient(followup, adapter) if verb == "give" else None
+            surface, reason = (
+                resolve_followup_destination(followup, adapter, actor_pos)
+                if verb == "drop" else (None, None)
+            )
+            if verb == "give" and (recipient not in active_characters or recipient == character_id):
+                reason = "The recipient is unclear or absent."
+            if reason:
+                _emit(f"[ITEM-TRANSFER] {reason}", reason, None)
+                return
+            _handle_item_transfer(
+                transfer_verb=verb, item_obj=target, label=label, character_id=character_id,
+                characters=characters, active_characters=active_characters,
+                current_positions=current_positions, intent_text="", actor_zone=actor_zone,
+                turn_num=turn_num, game_time=game_time, attack_log=attack_log,
+                recent_events=recent_events, cs=cs,
+                authored_response=authored_transfer_response(target, verb),
+                recipient_override=recipient, drop_surface=surface,
+            )
+        elif (verb == "wear" and manipulation.can_wear(target)) or (
+            verb == "drink" and DRINKABLE in target.affordances
+        ):
+            result = manipulation.apply_manipulation(
+                cs, verb, target, items=None, actor_pos=actor_pos,
+                actor_zone=actor_zone, character_id=character_id,
+                game_time=game_time, turn_num=turn_num,
+            )
+            attack_log.extend(result.log)
+            recent_events.extend(result.events)
+            for note in result.memory:
+                _append_memory_note(cs, note)
         return
 
     if transfer_verb == "drop":
@@ -4179,12 +4223,23 @@ def _handle_item_transfer(
             item_obj, from_id=character_id, to_id=None, characters=characters,
             move_ownership=False, coin_cp=0, target_pos=actor_pos,
         )
+        from models.thing import IN_WORLD
+
+        carry = getattr(item_obj, "carry", None)
+        if carry is not None:
+            carry.location = IN_WORLD
+            carry.hands = 0
+        destination = f"in {actor_zone.upper() or 'this zone'}"
+        if drop_surface is not None:
+            from engine.manipulation import place_on_surface
+
+            place_on_surface(item_obj, drop_surface)
+            destination = f"on {drop_surface.label or drop_surface.id}"
         flavor = authored_response or f"{actor_handle} sets down the {label}."
         _emit(
-            f"[ITEM-TRANSFER] {character_id} drops {label} in "
-            f"{actor_zone.upper() or 'this zone'}: {flavor}",
-            f"{actor_handle} sets the {label} down.",
-            f"you set down {label} in {actor_zone.upper() or 'this zone'}.",
+            f"[ITEM-TRANSFER] {character_id} drops {label} {destination}: {flavor}",
+            f"{actor_handle} sets the {label} down {destination}.",
+            f"you set down {label} {destination}.",
         )
         return
 
@@ -4758,7 +4813,7 @@ def _save_turn(
     items: Optional[dict] = None,
     scene_place_path: str = "",
 ) -> Path:
-    """Save a turn checkpoint as JSON."""
+    """Save the turn in SQLite and export JSON for transcript tooling."""
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     path = checkpoint_dir / _checkpoint_filename(turn, game_time)
 
@@ -4793,13 +4848,25 @@ def _save_turn(
             for char_id, cs in characters.items()
             if char_id in active
         },
+        "condition_extensions": {
+            char_id: dict(cs.condition.extensions)
+            for char_id, cs in characters.items()
+            if getattr(cs, "condition", None) is not None
+        },
+        "need_damage_minutes": {
+            char_id: dict(cs.condition.need_damage_minutes)
+            for char_id, cs in characters.items()
+            if getattr(cs, "condition", None) is not None
+        },
         "hp": {
             char_id: {
                 "current": getattr(cs.character, "current_hp", cs.character.hp),
                 "max": cs.character.hp,
             }
             for char_id, cs in characters.items()
-            if char_id in active
+            if char_id in active or (
+                getattr(cs.character, "hp", 0) > 0 and getattr(cs.character, "current_hp", 0) <= 0
+            )
         },
         "current_positions": {
             char_id: {"x": pos[0], "y": pos[1], "zone": pos[2]}
@@ -4809,6 +4876,7 @@ def _save_turn(
             char_id: {
                 "episodic": cs.episodic_memory,
                 "recent_interactions": cs.recent_interactions,
+                "recent_item_id": cs.recent_item_id,
                 "known_people": cs.known_people,
                 "last_zone_seen": cs.last_zone_seen,
             }
@@ -4838,8 +4906,154 @@ def _save_turn(
             if char_id in active
         },
     }
+    _persist_world_state(
+        characters=characters,
+        current_positions=current_positions or {},
+        items=items or {},
+        scene_place_path=scene_place_path,
+        game_time=game_time,
+        checkpoint=(checkpoint_dir, data),
+    )
+
     path.write_text(json.dumps(data, indent=2, default=str))
     return path
+
+
+def _persist_world_state(
+    *,
+    characters: dict[str, CharacterSession],
+    current_positions: dict,
+    items: dict,
+    scene_place_path: str,
+    game_time: Optional[GameTime] = None,
+    checkpoint=None,
+) -> None:
+    """Persist the current scene's mutable actors and things to the world DB.
+
+    This is intentionally separate from JSON turn checkpoints: those remain
+    the session-history format during Phase 1, while the DB owns current world
+    state across scene transitions and process restarts.
+    """
+    from dataclasses import asdict, is_dataclass
+    from engine.world_db import ensure_world_database
+
+    if not scene_place_path:
+        if checkpoint is not None:
+            ensure_world_database().save_states([], checkpoint=checkpoint)
+        return
+
+    game_clock = None
+    if game_time is not None:
+        game_clock = {
+            "day": game_time.day,
+            "hour": game_time.hour,
+            "minute": game_time.minute,
+            "season": game_time.season,
+        }
+    updates: list[dict] = []
+    for item_id, item in (items or {}).items():
+        position = getattr(item, "position", None)
+        carry_state = getattr(item, "carry", None)
+        if is_dataclass(carry_state):
+            carry_state = asdict(carry_state)
+        weapon = getattr(item, "weapon", None)
+        armor = getattr(item, "armor", None)
+        interactions = getattr(item, "interactions", []) or []
+        effects = getattr(item, "effects", []) or []
+        definition = {
+            "id": str(item_id),
+            "description": getattr(item, "description", ""),
+            "pickable": bool(getattr(item, "pickable", False)),
+            "flavor_only": bool(getattr(item, "flavor_only", False)),
+            "pressable": bool(getattr(item, "pressable", False)),
+            "quest_item_for": getattr(item, "quest_item_for", None),
+            "extra_facts": list(getattr(item, "extra_facts", []) or []),
+            "size_ft": getattr(item, "size_ft", 0.0),
+            "weight_lb": getattr(item, "weight_lb", 0.0),
+            "appearance_bands": getattr(item, "appearance_bands", {}) or {},
+            "interactions": [
+                asdict(value) if is_dataclass(value) else value
+                for value in interactions
+            ],
+            "weapon_spec": getattr(item, "weapon_spec", None),
+            "furniture_profile": getattr(item, "furniture_profile", ""),
+            "surface_height_ft": getattr(item, "surface_height_ft", 0.0),
+            "weapon": asdict(weapon) if is_dataclass(weapon) else None,
+            "armor": asdict(armor) if is_dataclass(armor) else None,
+            "label": getattr(item, "label", ""),
+            "emoji": getattr(item, "emoji", ""),
+            "owner": getattr(item, "owner", None),
+            "affordances": sorted(getattr(item, "affordances", set()) or set()),
+            "effects": [
+                asdict(value) if is_dataclass(value) else value
+                for value in effects
+            ],
+            "quantity": getattr(item, "quantity", 1),
+            "contents": getattr(item, "contents", []) or [],
+            "capacity": getattr(item, "capacity", ""),
+        }
+        updates.append({
+            "entity_type": "item",
+            "entity_id": str(item_id),
+            "place_id": scene_place_path,
+            "event_type": "item_state_changed",
+            "state": {
+                "holder": getattr(item, "holder", None),
+                "owner": getattr(item, "owner", None),
+                "x": getattr(position, "x", None),
+                "y": getattr(position, "y", None),
+                "z": getattr(position, "z", None),
+                "zone": getattr(item, "zone", None),
+                "state": getattr(item, "state", {}) or {},
+                "carry_state": carry_state,
+                "discovered_by": sorted(getattr(item, "discovered_by", set()) or set()),
+                "definition": definition,
+                "game_clock": game_clock,
+            },
+        })
+
+    for character_id, pos in (current_positions or {}).items():
+        cs = characters.get(character_id)
+        if cs is None:
+            continue
+        char = cs.character
+        condition = getattr(cs, "condition", None)
+        updates.append({
+            "entity_type": "character",
+            "entity_id": str(character_id),
+            "place_id": scene_place_path,
+            "event_type": "character_state_changed",
+            "state": {
+                "x": float(pos[0]),
+                "y": float(pos[1]),
+                "zone": str(pos[2] or ""),
+                "condition_extensions": getattr(condition, "extensions", None),
+                "need_damage_minutes": getattr(condition, "need_damage_minutes", None),
+                "inventory": list(getattr(char, "inventory", []) or []),
+                "current_hp": getattr(char, "current_hp", getattr(char, "hp", None)),
+                "wielded": list(getattr(cs, "wielded", []) or []),
+                "held_items": list(getattr(cs, "held_items", []) or []),
+                # Kit weapons are separate from character.inventory. Persist
+                # their current membership so a dropped weapon does not get
+                # re-created from the authored IDENTITY loadout on resume.
+                "weapons": [
+                    str(weapon.id)
+                    for weapon in (getattr(cs, "weapons", None) or [])
+                ],
+                # Gear-container contents and structured armor are separate
+                # from Character.inventory. Persist their membership/equip
+                # state so a dropped pack or removed armor stays changed on a
+                # later place load or process resume.
+                "pack_ids": [
+                    str(thing.id)
+                    for thing in (getattr(cs, "pack", None) or [])
+                    if getattr(thing, "id", None)
+                ],
+                "armor_id": getattr(getattr(cs, "armor", None), "id", None),
+                "game_clock": game_clock,
+            },
+        })
+    ensure_world_database().save_states(updates, checkpoint=checkpoint)
 
 
 # ---------------------------------------------------------------------------
@@ -4849,6 +5063,9 @@ def _save_turn(
 def load_resume_state(
     checkpoint_dir: Path,
     characters: dict[str, CharacterSession],
+    *,
+    through_turn: int | None = None,
+    records: list[dict] | None = None,
 ) -> tuple[
     int,
     int | None,
@@ -4876,20 +5093,29 @@ def load_resume_state(
     """
     from models.condition import NeurochemicalState
 
-    files = sorted(
-        (p for p in checkpoint_dir.glob("*.json") if not p.stem.endswith("transcript")),
-        key=lambda p: p.name,
-    )
-    if not files:
+    if records is None:
+        from engine.world_db import ensure_world_database
+
+        records = ensure_world_database().checkpoint_records(checkpoint_dir)
+        if not records:
+            # Compatibility for tools that open exported checkpoints directly.
+            files = sorted(
+                p for p in checkpoint_dir.glob("*.json") if not p.stem.endswith("transcript")
+            )
+            records = [json.loads(path.read_text(encoding="utf-8")) for path in files]
+    if not records:
         return 0, None, "", None, {}, {}, SpellRuntimeState()
 
     scene_history = ""
     last_turn = 0
     last_game_minutes: int | None = None
     last_active_characters: set[str] | None = None
+    last_data: dict = {}
 
-    for path in files:
-        data = json.loads(path.read_text(encoding="utf-8"))
+    for data in records:
+        if through_turn is not None and data["turn"] > through_turn:
+            continue
+        last_data = data
         last_turn = data["turn"]
 
         gt = data.get("game_time")
@@ -4906,10 +5132,17 @@ def load_resume_state(
             scene_history += entry
 
     # Restore conditions from the last checkpoint
-    last_data = json.loads(files[-1].read_text(encoding="utf-8"))
     for char_id, state_dict in last_data.get("conditions", {}).items():
         if char_id in characters:
             characters[char_id].condition.state = NeurochemicalState.from_dict(state_dict)
+
+    for field_name, attribute in (
+        ("condition_extensions", "extensions"),
+        ("need_damage_minutes", "need_damage_minutes"),
+    ):
+        for char_id, values in last_data.get(field_name, {}).items():
+            if char_id in characters:
+                setattr(characters[char_id].condition, attribute, dict(values))
 
     # Restore HP from last checkpoint so characters resume with correct health
     for char_id, hp_dict in last_data.get("hp", {}).items():
@@ -4946,6 +5179,7 @@ def load_resume_state(
         cs = characters[char_id]
         cs.episodic_memory = list(mem.get("episodic", []))
         cs.recent_interactions = list(mem.get("recent_interactions", []))
+        cs.recent_item_id = mem.get("recent_item_id")
         cs.known_people = dict(mem.get("known_people", {}))
         cs.last_zone_seen = (mem.get("last_zone_seen") or "").upper()
 
@@ -4974,6 +5208,8 @@ def restore_item_ownership(
     checkpoint_dir: Path,
     items: dict | None,
     characters: dict[str, CharacterSession],
+    *,
+    record: dict | None = None,
 ) -> None:
     """Re-apply held-item ownership from the last checkpoint, in place.
 
@@ -4984,16 +5220,16 @@ def restore_item_ownership(
     """
     if not items:
         return
-    files = sorted(
-        (p for p in checkpoint_dir.glob("*.json") if not p.stem.endswith("transcript")),
-        key=lambda p: p.name,
-    )
-    if not files:
-        return
     from models.space_time import Position
 
-    last_data = json.loads(files[-1].read_text(encoding="utf-8"))
-    ownership = last_data.get("item_ownership") or {}
+    if record is None:
+        files = sorted(
+            p for p in checkpoint_dir.glob("*.json") if not p.stem.endswith("transcript")
+        )
+        if not files:
+            return
+        record = json.loads(files[-1].read_text(encoding="utf-8"))
+    ownership = record.get("item_ownership") or {}
     if not isinstance(ownership, dict):
         return
     for iid, meta in ownership.items():
@@ -5797,13 +6033,27 @@ def _intent_from_transport_text(
 ) -> ActionIntent:
     """Convert a human utterance into a minimal ActionIntent."""
     cleaned = " ".join((text or "").strip().split())
+    cleaned = re.sub(r"^id(?=\s+like\b)", "I'd", cleaned, flags=re.IGNORECASE)
     if not cleaned:
         cleaned = "Hold position and observe surroundings."
+    # A literal map coordinate typed by the human is already grounded input.
+    # Put it on the transport intent directly so a model-suggested MOVEMENT
+    # field cannot pull the character toward some unrelated landmark.
+    movement_target = None
+    if re.search(r"\b(?:move|walk|run|head|travel|go)\b", cleaned, re.IGNORECASE):
+        coordinate = re.search(
+            r"\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\]",
+            cleaned,
+        )
+        if coordinate is not None:
+            movement_target = (
+                float(coordinate.group(1)), float(coordinate.group(2)), 0.0,
+            )
     return ActionIntent(
         character_id=character_id,
         turn=turn,
         intent=cleaned,
-        movement_target=None,
+        movement_target=movement_target,
         interaction_target=None,
     )
 
@@ -6006,6 +6256,7 @@ async def _player_roles_via_transport(
     items: Optional[dict] = None,
     current_positions: Optional[dict] = None,
     answer_query=None,
+    is_shop_order=None,
     dialogue_partner: str = "",
 ) -> tuple[ActionIntent, CharacterOutput]:
     """Run player roles using transport-backed human input when configured.
@@ -6080,6 +6331,7 @@ async def _player_roles_via_transport(
     _dbg(f"[TRANSPORT] sent turn {context.turn} prompt to "
          f"{context.character_id} via {transport}")
 
+    pending_surface_action = None
     while True:
         inbound = await _recv()
         if not inbound:
@@ -6122,14 +6374,53 @@ async def _player_roles_via_transport(
         # engine answers them directly, no '?' or wh-word required and no LLM.
         # Only a question LATN can't answer falls to the DM (annotated); a
         # non-question returns None here and drops to the action resolver below.
-        grounded_answer = answer_query(inbound) if answer_query is not None else None
+        spoken_input = _is_explicit_spoken_utterance(inbound)
+        if not spoken_input:
+            from engine.manipulation import (
+                resolve_drop_surface, resolve_surface_pickup, split_surface_pickup_then_move,
+                surface_names,
+            )
+            from models.thing import SUPPORTS_ITEMS
+
+            if pending_surface_action:
+                label = inbound.rstrip(".!?").strip().casefold().replace("_", " ")
+                if any(
+                    SUPPORTS_ITEMS in item.affordances and label in surface_names(item)
+                    for item in (items or {}).values()
+                ):
+                    pickup_clause, following_move = split_surface_pickup_then_move(pending_surface_action, items)
+                    inbound = re.sub(
+                        r"(\s+(?:on|onto|from)\s+).*$", lambda match: match[1] + label,
+                        pickup_clause, flags=re.IGNORECASE,
+                    )
+                    if following_move:
+                        inbound += f" and {following_move}"
+
+            requested_pos = _intent_from_transport_text(
+                character_id=context.character_id, turn=context.turn, text=inbound,
+            ).movement_target
+            for resolve_surface in (resolve_drop_surface, resolve_surface_pickup):
+                lookup_pos = requested_pos if resolve_surface is resolve_drop_surface else None
+                _, clarification = resolve_surface(
+                    inbound, items, lookup_pos or actor_pos or (0.0, 0.0, ""),
+                )
+                if clarification and clarification.startswith("Ambiguous:"):
+                    break
+            else:
+                clarification = None
+            if clarification:
+                pending_surface_action = inbound
+                await _send(clarification)
+                continue
+
+        shop_order = not spoken_input and is_shop_order is not None and is_shop_order(inbound)
+        grounded_answer = answer_query(inbound) if answer_query is not None and not shop_order else None
         if grounded_answer is not None:
             await _send(grounded_answer)
             continue
         # A question goes to the DM, not the action resolver: answer it and keep
         # the dialog open (no cap) until the player states an actual intent.
-        if (_looks_like_question(inbound)
-                and not _is_explicit_spoken_utterance(inbound)):
+        if _looks_like_question(inbound) and not (spoken_input or shop_order):
             answer = await _dm_answer(turn_cycle, context, inbound)
             # Flag DM/LLM involvement: these questions are answered by the model,
             # not LATN+the engine, so the player can see where the parser hasn't
@@ -6141,15 +6432,14 @@ async def _player_roles_via_transport(
             turn=context.turn,
             text=inbound,
         )
-        output = await turn_cycle.player_right_from_intent(context, intent)
         spoken_text, action_text = _split_transport_utterance(inbound)
-        # The human player's words are authoritative: only speak what they
-        # actually quoted. Never let the model invent dialogue for a human.
-        output.spoken = spoken_text or ""
-        # The transport parser, not Player-Right, owns a human's action text.
-        # In particular, speech-only input must clear any action the model
-        # inferred from the same words.
-        output.action = action_text or ""
+        # The human supplies both fields. Send them straight to adjudication.
+        output = CharacterOutput(
+            character_id=context.character_id,
+            turn=context.turn,
+            spoken=spoken_text or "",
+            action=action_text or "",
+        )
         if transport == "web":
             # Turn consumed — the browser will disable its input until the next
             # prompt (and this clears the reload-safe flag on the server too).
@@ -6360,6 +6650,7 @@ async def iter_session(
     initial_spell_runtime: Optional[SpellRuntimeState] = None,
     on_character_acted: "Callable[[str, int, dict, CharacterTurnResult], None] | None" = None,
     on_scene_transition: "Callable[[str, object], None] | None" = None,
+    scene_owner_id: str | None = None,
 ) -> AsyncIterator[TurnResult]:
     """Async generator — yields one TurnResult per turn.
 
@@ -6376,6 +6667,11 @@ async def iter_session(
     """
     turn_cycle = TurnCycle(character_roles=character_roles)
     scene_history = initial_history
+    # Even a scene with no authored CONTENTS needs a mutable item registry:
+    # runtime drops (including kit weapons) must be added here so checkpoint
+    # persistence, perception, and the live map can all see them.
+    if items is None:
+        items = {}
 
     # Install the session RNG so every gameplay roll (dice, attacks, boundary
     # checks) draws from ONE seeded stream -- a given seed reproduces the game,
@@ -6404,6 +6700,11 @@ async def iter_session(
         initial_active_characters & set(characters.keys())
         if initial_active_characters is not None
         else set(characters.keys()) - dormant
+    )
+
+    active_characters.difference_update(
+        cid for cid, cs in characters.items()
+        if getattr(cs.character, "hp", 0) > 0 and cs.character.current_hp <= 0
     )
 
     story_turns_remaining = num_turns
@@ -6690,6 +6991,17 @@ async def iter_session(
                     _dbg(f"[QUERY] resolve_query failed for {_char_id}: {e}")
                     return None
 
+            def _is_shop_order(text):
+                if not re.match(r"^\s*(?:may|can|could)\s+i\s+have\b", text, re.IGNORECASE):
+                    return False
+                from engine.latn_integration import resolve_commerce
+
+                catalog = _driftmoor_shop_catalog()
+                keeper = _current_shopkeeper(characters, active_characters, catalog)
+                return bool(keeper and resolve_commerce(
+                    text, items, characters, "", catalog.entries_for(keeper), scene_geometry,
+                ))
+
             _dialogue_partner_id = active_dialogues.get(character_id)
             _dialogue_partner_label = ""
             if _dialogue_partner_id:
@@ -6720,6 +7032,7 @@ async def iter_session(
                 items=items,
                 current_positions=current_positions,
                 answer_query=_answer_query,
+                is_shop_order=_is_shop_order,
                 dialogue_partner=_dialogue_partner_label,
             )
             # Developer commands are claimed before LATN diagnostics.  Their
@@ -6801,9 +7114,8 @@ async def iter_session(
                     _dm_cat = _driftmoor_shop_catalog()
                     _dm_keeper = _current_shopkeeper(characters, active_characters, _dm_cat)
                     _dm_entries = _dm_cat.entries_for(_dm_keeper) if _dm_keeper else []
-                    # items is None for an item-less scene (web_play passes
-                    # `cfg.items or None`); build_context needs a dict like every
-                    # other caller's `items or {}`.
+                    # Item-less scenes can still acquire runtime drops; context
+                    # construction accepts an empty registry as well.
                     _dm_characters = _characters_with_acquaintances(characters, cs)
                     _dm_lex, _dm_adp = _dm_build_ctx(
                         items or {}, _dm_characters, _dm_zone, scene_geometry,
@@ -7076,7 +7388,16 @@ async def iter_session(
             else:
                 search_history.pop(character_id, None)
 
-            use_resolver = (
+            throw_request = re.fullmatch(
+                r"(?:i\s+)?(?:throw|hurl)\s+(.+?)\s+at\s+(.+?)[.!?]?",
+                (intent.intent or "").strip(), re.IGNORECASE,
+            )
+            throw_weapon = throw_target = throw_message = None
+            if throw_request:
+                throw_weapon, throw_target, throw_message = _resolve_throw_operands(
+                    throw_request, cs, characters, current_positions, active_characters,
+                )
+            use_resolver = throw_request is not None or (
                 in_combat
                 and bool(cs.weapons)
                 and _intent_is_attack(intent.intent)
@@ -7206,7 +7527,7 @@ async def iter_session(
                     ]
             if use_resolver:
                 # Find best target: interaction_target hint first, then nearest hostile
-                target_id = _find_combat_target(
+                target_id = throw_target if throw_request else _find_combat_target(
                     intent, character_id, characters, current_positions,
                     active_characters,
                 )
@@ -7219,7 +7540,7 @@ async def iter_session(
                     from engine.verb_resolver import (
                         detect_transfer_verb, authored_transfer_response,
                     )
-                    if detect_transfer_verb(intent.intent or "") == "take":
+                    if not throw_request and detect_transfer_verb(intent.intent or "") == "take":
                         _wi = _find_takeable_weapon_item(
                             intent.intent or "", items, actor_zone)
                         if _wi is not None:
@@ -7243,7 +7564,8 @@ async def iter_session(
                     # auto-draw the weapon they're attacking with, so the
                     # resolver swings the right thing.
                     _loadout_log: list[str] = []
-                    _apply_loadout_intent(intent.intent, cs, _loadout_log)
+                    if not throw_request:
+                        _apply_loadout_intent(intent.intent, cs, _loadout_log)
                     resolver = CombatResolver()
                     attack_disadvantage = _has_vicious_mockery_disadvantage(
                         spell_runtime, character_id
@@ -7261,16 +7583,34 @@ async def iter_session(
                         intent_text=intent.intent,
                         attack_disadvantage=attack_disadvantage,
                         preferred_weapon=_preferred_weapon,
+                        thrown_weapon=throw_weapon,
                     )
+                    if throw_weapon is not None:
+                        if adjudication.approved:
+                            from engine.manipulation import _drop_weapon_to_ground
+
+                            landing = current_positions[target_id]
+                            if items is None:
+                                items = {}
+                            _drop_weapon_to_ground(
+                                cs, throw_weapon, items, landing, landing[2], character_id,
+                            )
+                            target_name = characters[target_id].character.name
+                            hit_or_miss = "hits" if target_id in adjudication.hp_damage else "misses"
+                            throw_message = (
+                                f"{_char_handle(cs, character_id)} throws {throw_weapon.name} "
+                                f"at {target_name} and {hit_or_miss}. It lands near {target_name}."
+                            )
+                        else:
+                            throw_message = adjudication.notes
                     # Narrate the pickup, then the draw/sheathe, before the swing.
                     if _loadout_log:
                         attack_log[:0] = [f"[LOADOUT] {character_id}: "
                                           + ", ".join(_loadout_log)]
                     if _pickup_log:
                         attack_log[:0] = _pickup_log
-                    if attack_disadvantage and _consume_vicious_mockery_disadvantage(
-                        spell_runtime, character_id
-                    ):
+                    if (adjudication.approved and attack_disadvantage
+                            and _consume_vicious_mockery_disadvantage(spell_runtime, character_id)):
                         attack_log.append(
                             f"[SPELL] {character_id} consumed Vicious Mockery disadvantage on this attack"
                         )
@@ -7373,11 +7713,49 @@ async def iter_session(
                         characters[target_id].condition.apply_delta(
                             {"cortisol": 0.12, "norepinephrine": 0.08}
                         )
+                elif throw_message:
+                    adjudication = Adjudication(
+                        character_id, turn_num, approved=False, notes=throw_message,
+                    )
+                    attack_log = []
                 else:
                     # No valid target — fall through to DM-Left
                     use_resolver = False
 
-            if not use_resolver and not used_spell_resolver:
+            from engine.latn_resolver import is_plain_coordinate_move
+
+            local_movement = (
+                not in_combat
+                and not use_resolver
+                and not used_spell_resolver
+                and scene_geometry is not None
+                and (cs.player_transport or "").strip().lower() in {"web", "telegram"}
+                and not output.spoken
+            )
+            engine_coordinate_move = (
+                local_movement and is_plain_coordinate_move(intent.intent)
+                and bool(_infer_coordinate_waypoints(intent.intent, scene_geometry))
+            )
+            engine_entry = None
+            if (
+                local_movement and not engine_coordinate_move and scene_geometry.place_path
+                and (scene_owner_id is None or character_id == scene_owner_id)
+            ):
+                from engine.latn_integration import resolve_venue_transition
+
+                place = scene_geometry.place_path
+                zone = _ap[2] if _ap else ""
+                crossing = resolve_venue_transition(
+                    intent.intent, {}, zone, _driftmoor_child_venues(place), standalone=True,
+                )
+                if crossing and crossing[0] == "enter" and crossing[1]:
+                    engine_entry = _driftmoor_enter_doorway(
+                        intent.intent, place, zone, scene_geometry, _ap, target_scene=crossing[1],
+                    )
+            if engine_coordinate_move or engine_entry:
+                adjudication = Adjudication(character_id, turn_num, approved=True)
+                attack_log = []
+            elif not use_resolver and not used_spell_resolver:
                 _adjudication = await turn_cycle.dm_adjudicate(
                     output=output,
                     game_state_summary=turn_game_state,
@@ -7402,12 +7780,15 @@ async def iter_session(
                 scene_geometry,
             )
 
-            from engine.posture import resolve_posture, posture_landmark_target
+            from engine.posture import resolve_posture, resolve_seating_target
+
             _posture_requested = resolve_posture(intent.intent or "")
-            _posture_target = posture_landmark_target(
-                intent.intent or "", _posture_requested, scene_geometry,
-                current_positions.get(character_id),
-            )
+            _posture_target = _posture_denied = None
+            if _posture_requested == "seated":
+                _posture_target, _posture_denied = resolve_seating_target(
+                    intent.intent or "", items, scene_geometry,
+                    current_positions.get(character_id),
+                )
             if _posture_target is not None and adjudication.approved:
                 player_target = _posture_target
                 intent.movement_target = _posture_target
@@ -7439,9 +7820,30 @@ async def iter_session(
             # order; player_target stays this turn's immediate leg (the first)
             # so every other single-target check below is unaffected, and
             # player_waypoints carries the rest for the per-leg walk below.
-            _explicit_waypoints = _infer_coordinate_waypoints(
-                intent.intent, scene_geometry
+            from engine.manipulation import split_surface_pickup_then_move
+
+            pickup_sequence = None
+            if items and adjudication.approved and not use_resolver:
+                from engine.latn_integration import build_context
+                from engine.latn_resolver import parse_pickup_sequence
+
+                lexicon, sequence_adapter = build_context(
+                    items, {cid: characters[cid] for cid in active_characters if cid in characters},
+                    actor_zone_before, scene_geometry=scene_geometry,
+                )
+                pickup_sequence = parse_pickup_sequence(
+                    intent.intent, lexicon=lexicon, adapter=sequence_adapter,
+                )
+
+            pickup_text, move_after_pickup = split_surface_pickup_then_move(intent.intent, items)
+            move_text, *drop_clause = re.split(
+                r"\s+(?:and(?:\s+then)?|then)\s+(?=(?:i\s+)?(?:drop|put down|set down)\b)",
+                intent.intent or "", maxsplit=1, flags=re.IGNORECASE,
             )
+            placement_text = drop_clause[0] if drop_clause else intent.intent
+            if move_after_pickup:
+                move_text = move_after_pickup
+            _explicit_waypoints = _infer_coordinate_waypoints(move_text, scene_geometry)
             _explicit_coordinate = (
                 _explicit_waypoints[0] if _explicit_waypoints else None
             )
@@ -7463,8 +7865,8 @@ async def iter_session(
             # doorway once; force it as this turn's movement target so the actor
             # heads there (clamped), and reuse it below to gate the crossing on
             # arrival. None for exits / non-venue intents, which are unchanged.
-            _enter_info = None
-            if scene_geometry is not None and intent.intent:
+            _enter_info = engine_entry
+            if _enter_info is None and scene_geometry is not None and intent.intent:
                 _enter_info = _driftmoor_enter_doorway(
                     intent.intent,
                     getattr(scene_geometry, "place_path", "") or "",
@@ -7477,6 +7879,12 @@ async def iter_session(
                 player_target = (_door[0], _door[1], _door[2] or "")
                 intent.movement_target = player_target
                 player_waypoints = None  # a more specific target wins over any route
+
+            if adjudication.approved and not use_resolver:
+                room_door = _numbered_room_destination(intent.intent, scene_geometry)
+                if room_door is not None:
+                    player_target = intent.movement_target = room_door
+                    player_waypoints = None
 
             # The model sometimes names its destination only in the free-text
             # INTENT ("Move to the first passage") and leaves MOVEMENT empty,
@@ -7496,7 +7904,7 @@ async def iter_session(
                 # Explicit coordinates FIRST: "move to [x,y]" is an exact
                 # destination and should override looser heading/item inference.
                 _dest = _infer_coordinate_destination(
-                    intent.intent,
+                    move_text,
                     scene_geometry,
                 )
                 # Compass next: a bare heading ("move south") is an unambiguous
@@ -7505,7 +7913,7 @@ async def iter_session(
                 # grounding prevents "south" from attaching to an unrelated item.
                 if _dest is None:
                     _dest = _infer_cardinal_destination(
-                        intent.intent,
+                        move_text,
                         current_positions.get(character_id),
                         scene_geometry,
                     )
@@ -7514,13 +7922,13 @@ async def iter_session(
                 if _dest is None:
                     from engine.latn_integration import infer_movement_target
                     _dest = infer_movement_target(
-                        intent.intent, items, characters, _move_zone,
+                        move_text, items, characters, _move_zone,
                         scene_geometry,
                     )
                 # Shallow fallback: zone/landmark named in the text.
                 if _dest is None and scene_geometry is not None:
                     _dest = _infer_movement_destination(
-                        intent.intent,
+                        move_text,
                         scene_geometry,
                         current_positions.get(character_id),
                         visited_zones.get(character_id, set()) if visited_zones else set(),
@@ -7529,7 +7937,7 @@ async def iter_session(
                 # that character's current position (clamped to speed below).
                 if _dest is None:
                     _dest = _infer_character_destination(
-                        intent.intent,
+                        move_text,
                         character_id,
                         characters,
                         current_positions,
@@ -7543,6 +7951,57 @@ async def iter_session(
                         f"target ({_dest[0]:.1f},{_dest[1]:.1f}) from intent "
                         f"text '{intent.intent}'."
                     )
+
+            from engine.manipulation import (
+                item_in_reach, resolve_drop_surface, resolve_surface_pickup,
+            )
+
+            if pickup_sequence is not None:
+                pickup_item, _ = pickup_sequence
+                pickup_denied = drop_surface = drop_denied = None
+            else:
+                drop_surface, drop_denied = resolve_drop_surface(
+                    placement_text, items, (
+                        player_waypoints[-1] if player_waypoints else _explicit_coordinate
+                    ) or current_positions.get(character_id, (0.0, 0.0, "")),
+                )
+                pickup_item, pickup_denied = resolve_surface_pickup(
+                    pickup_text, items, current_positions.get(character_id, (0.0, 0.0, "")),
+                )
+            if pickup_item is not None:
+                intent.interaction_target = pickup_item.id
+            picked_up_before_move = False
+            if move_after_pickup and pickup_item is not None and adjudication.approved:
+                from engine.verb_resolver import authored_transfer_response
+
+                start = current_positions.get(character_id, (0.0, 0.0, ""))
+                label = pickup_item.label or pickup_item.id
+                if not item_in_reach(pickup_item, start):
+                    pickup_denied = f"{label} is out of reach."
+                else:
+                    _handle_item_transfer(
+                        transfer_verb="take", item_obj=pickup_item, label=label,
+                        character_id=character_id, characters=characters,
+                        active_characters=active_characters, current_positions=current_positions,
+                        intent_text=pickup_text, actor_zone=start[2], turn_num=turn_num,
+                        game_time=game_time, attack_log=attack_log, recent_events=recent_events,
+                        cs=cs, authored_response=authored_transfer_response(pickup_item, "take"),
+                    )
+                    picked_up_before_move = pickup_item.holder == character_id
+                    if not picked_up_before_move:
+                        pickup_denied = f"Could not pick up {label}."
+            possession_text = (
+                re.split(r"\s+(?:on|onto)\s+", placement_text, maxsplit=1, flags=re.IGNORECASE)[0]
+                if drop_surface is not None else placement_text
+            )
+            if _posture_denied or drop_denied or pickup_denied:
+                # An unresolved support must not move the actor or change posture.
+                player_target = None
+                player_waypoints = None
+                intent.movement_target = None
+                adjudication.movement_target = None
+                adjudication.approved = False
+                adjudication.notes = _posture_denied or drop_denied or pickup_denied
 
             # The model sometimes describes an interaction in the free-text
             # intent (e.g. "I press the top glyph") but leaves the structured
@@ -7565,7 +8024,7 @@ async def iter_session(
                 )[2]
                 _inferred_target = infer_interaction_target(
                     intent.intent, items, characters, _infer_zone,
-                    scene_geometry,
+                    scene_geometry, recent_item_id=cs.recent_item_id,
                 )
                 if _inferred_target:
                     intent.interaction_target = _inferred_target
@@ -7584,6 +8043,8 @@ async def iter_session(
             if (
                 not use_resolver
                 and adjudication.approved
+                and drop_surface is None
+                and not picked_up_before_move
                 and items
                 and intent.interaction_target
             ):
@@ -7599,6 +8060,7 @@ async def iter_session(
                     characters=characters,
                     character_zone=_actor_zone,
                     scene_geometry=scene_geometry,
+                    recent_item_id=cs.recent_item_id,
                 )
                 if _resolved is not None:
                     _it_obj, _ = _resolved
@@ -7853,7 +8315,11 @@ async def iter_session(
                     tx, ty = float(player_target[0]), float(player_target[1])
                     _execute_movement_leg(origin, tx, ty, speed_ft)
 
-            if _posture_requested is not None and adjudication.approved:
+            if (
+                _posture_requested is not None
+                and adjudication.approved
+                and not _posture_denied
+            ):
                 from engine.posture import settle_posture
                 _posture_applied = settle_posture(
                     cs, _posture_requested,
@@ -7971,6 +8437,24 @@ async def iter_session(
                         f"on {post_zone} through turn {party_focus_until_turn}."
                     )
 
+            # Check reach from the position that movement actually reached.
+            if drop_surface is not None and adjudication.approved:
+                drop_pos = current_positions.get(character_id, (0.0, 0.0, ""))
+                drop_surface, drop_denied = resolve_drop_surface(placement_text, items, drop_pos)
+                if drop_surface is not None and not item_in_reach(drop_surface, drop_pos):
+                    drop_denied = f"{drop_surface.label or drop_surface.id} is out of reach."
+                if drop_denied:
+                    adjudication.approved = False
+                    adjudication.notes = drop_denied
+
+            if pickup_item is not None and not picked_up_before_move and adjudication.approved:
+                if not item_in_reach(
+                    pickup_item, current_positions.get(character_id, (0.0, 0.0, "")),
+                ):
+                    pickup_denied = f"{pickup_item.label or pickup_item.id} is out of reach."
+                    adjudication.approved = False
+                    adjudication.notes = pickup_denied
+
             # Step 4: DM-Right narrates what Python actually resolved.
             # resolution_log tells it which attacks hit, missed, or were blocked.
             # perception constrains narration to the acting character's POV.
@@ -7979,7 +8463,22 @@ async def iter_session(
             # into the acting character's narration. The character's own action
             # already reflects what they perceived; perception + action are
             # sufficient for the narrator.
-            _kit_manip_applied = False
+            _kit_manip_applied = picked_up_before_move
+
+            if adjudication.approved and pickup_sequence is not None:
+                from engine.verb_resolver import authored_transfer_response
+
+                item, followup = pickup_sequence
+                _handle_item_transfer(
+                    transfer_verb="take", item_obj=item, label=item.label or item.id,
+                    character_id=character_id, characters=characters,
+                    active_characters=active_characters, current_positions=current_positions,
+                    intent_text=intent.intent, actor_zone=post_zone, turn_num=turn_num,
+                    game_time=game_time, attack_log=attack_log, recent_events=recent_events,
+                    cs=cs, authored_response=authored_transfer_response(item, "take"),
+                    pickup_followup=(sequence_adapter, followup),
+                )
+                _kit_manip_applied = True
 
             # Kit possession verbs (draw / sheathe / drop / wear) on a weapon or
             # armor. The scene take/drop machinery only knows scene Things, so a
@@ -7990,6 +8489,7 @@ async def iter_session(
             if (
                 adjudication.approved
                 and not use_resolver
+                and pickup_item is None
                 and intent.intent
             ):
                 from engine import loadout, manipulation
@@ -8000,13 +8500,13 @@ async def iter_session(
                         f"[LOADOUT] {character_id}: " + ", ".join(_loadout_log)
                     )
                 loadout.materialize_things(cs)
-                _thing = manipulation.find_possessed_thing(cs, intent.intent)
+                _thing = manipulation.find_possessed_thing(cs, possession_text)
                 if _thing is None:
                     _thing = manipulation.find_possessed_scene_thing(
                         cs,
-                        intent.intent,
+                        possession_text,
                         items,
-                        intent.interaction_target,
+                        None if drop_surface is not None else intent.interaction_target,
                     )
                 if _thing is not None:
                     _verb = manipulation.classify_verb(intent.intent, _thing)
@@ -8020,7 +8520,7 @@ async def iter_session(
                             cs, _verb, _thing, items=items, actor_pos=_wpos,
                             actor_zone=_wpos[2] if len(_wpos) > 2 else "",
                             character_id=character_id, game_time=game_time,
-                            turn_num=turn_num)
+                            turn_num=turn_num, drop_surface=drop_surface)
                         if _mr.applied:
                             _kit_manip_applied = True
                             attack_log.extend(_mr.log)
@@ -8048,6 +8548,7 @@ async def iter_session(
             if (
                 adjudication.approved
                 and not use_resolver
+                and pickup_item is None
                 and not _kit_manip_applied
                 and intent.intent
                 and _handle_coin_transfer(
@@ -8068,6 +8569,7 @@ async def iter_session(
             if (
                 adjudication.approved
                 and not use_resolver
+                and pickup_item is None
                 and not _kit_manip_applied
                 and intent.intent
                 and _negotiate is not None
@@ -8100,7 +8602,7 @@ async def iter_session(
                 and not use_resolver
                 and not _kit_manip_applied
                 and items
-                and intent.interaction_target
+                and (intent.interaction_target or drop_surface is not None)
             ):
                 from engine.verb_resolver import (
                     detect_transfer_verb,
@@ -8113,14 +8615,20 @@ async def iter_session(
                 actor_zone = current_positions.get(character_id, ("", "", ""))[2]
                 # Geometry-rendered zones come uppercase; items carry the
                 # canonical-cased zone from CONTENTS.md. Match case-insensitive.
-                resolved = resolve_item_interaction(
-                    intent_text=intent.intent or "",
-                    interaction_target=intent.interaction_target,
-                    items=items,
-                    characters=characters,
-                    character_zone=actor_zone,
-                    scene_geometry=scene_geometry,
-                )
+                if pickup_item is not None:
+                    from models.thing import Interaction
+
+                    resolved = (pickup_item, Interaction(verb="take"))
+                else:
+                    resolved = resolve_item_interaction(
+                        intent_text=possession_text or "",
+                        interaction_target=None if drop_surface is not None else intent.interaction_target,
+                        items=items,
+                        characters=characters,
+                        character_zone=actor_zone,
+                        scene_geometry=scene_geometry,
+                        recent_item_id=cs.recent_item_id,
+                    )
                 if (
                     transfer_verb is None
                     and resolved is None
@@ -8206,6 +8714,7 @@ async def iter_session(
                                 item_obj, transfer_verb
                             ),
                             recipient_override=_recipient_override,
+                            drop_surface=drop_surface,
                         )
                     else:
                         # State-mutating presses on a puzzle input route through
@@ -8243,6 +8752,7 @@ async def iter_session(
                             response = (interaction_obj.response or "").strip()
 
                             if response:
+                                cs.recent_item_id = item_obj.id
                                 attack_log.append(
                                     f"[ITEM-INTERACTION] {character_id} {interaction_obj.verb} "
                                     f"{label}: {response}"
@@ -8331,7 +8841,8 @@ async def iter_session(
             # crossed the threshold. Movement coordinates alone cannot express
             # this distinction, and otherwise prose may claim entry while the
             # engine merely moved the actor closer to the door.
-            if _enter_info is not None:
+            follows_scene = scene_owner_id is None or character_id == scene_owner_id
+            if _enter_info is not None and follows_scene:
                 _venue_now = current_positions.get(
                     character_id, (0.0, 0.0, "")
                 )
@@ -8352,7 +8863,7 @@ async def iter_session(
                         f"[VENUE] {character_id}: reached the doorway and "
                         f"entered the {_venue_label} this turn."
                     )
-            elif intent.intent:
+            elif intent.intent and follows_scene:
                 _immediate_venue = _infer_driftmoor_venue_transition(
                     intent.intent,
                     getattr(scene_geometry, "place_path", "")
@@ -8374,23 +8885,51 @@ async def iter_session(
                         f"{_immediate_venue.replace('_', ' ')} this turn."
                     )
 
-            cr = await turn_cycle.narrate_turn(
-                intent, output, adjudication, "",
-                resolution_log=attack_log if attack_log else None,
-                character_pronouns=character_pronouns,
-                perception=context.perception,
-            )
+            engine_message = _posture_denied or drop_denied or pickup_denied or throw_message
+            if engine_entry and follows_scene and not engine_message:
+                label = _venue_label.title()
+                if _venue_dist <= _DOORWAY_ARRIVAL_FT:
+                    engine_message = f"You enter the {label}."
+                else:
+                    engine_message = f"You approach the {label}. The doorway is {_venue_dist:.0f} ft away."
+            if engine_coordinate_move and not engine_message:
+                arrived = adjudication.new_position
+                if arrived is not None and (_ap is None or arrived[:2] != _ap[:2]):
+                    x, y, zone = arrived
+                    location = zone.replace("_", " ").title()
+                    engine_message = f"You move to [{x:g},{y:g}]"
+                    engine_message += f" in {location}." if location else "."
+                else:
+                    engine_message = adjudication.notes or "You stay where you are."
+            if engine_message:
+                # This is an engine response to the player's command. Send it
+                # through the normal result stream without asking the narrator
+                # to reproduce it.
+                cr = CharacterTurnResult(
+                    character_id, turn_num, intent, output, adjudication,
+                    Narration(character_id, turn_num, prose=engine_message),
+                )
+                turn_cycle.history.append(cr)
+            else:
+                cr = await turn_cycle.narrate_turn(
+                    intent, output, adjudication, "",
+                    resolution_log=attack_log if attack_log else None,
+                    character_pronouns=character_pronouns,
+                    perception=context.perception,
+                )
             turn_result.character_results.append(cr)
 
             # Scene transition hook: Driftmoor town <-> authored interior venues.
             # Keep it conservative: one transition request per turn (first wins).
-            if pending_scene_transition is None:
+            if follows_scene and pending_scene_transition is None:
                 _cur_place = getattr(scene_geometry, "place_path", "") if scene_geometry else ""
                 _cur_zone = current_positions.get(character_id, (0.0, 0.0, ""))[2]
                 _source_scene = Path(_cur_place).name if _cur_place else ""
                 _debug_target = _debug_travel_target
-                _target_scene = _debug_target or _infer_driftmoor_venue_transition(
-                    intent.intent or "", _cur_place, _cur_zone,
+                _target_scene = _debug_target or (
+                    engine_entry[0] if engine_entry else _infer_driftmoor_venue_transition(
+                        intent.intent or "", _cur_place, _cur_zone,
+                    )
                 )
                 # A plain move (no "enter" phrase at all) that lands the actor
                 # in an ordinary-room gateway zone — the tavern's meeting room
@@ -8654,6 +9193,32 @@ async def iter_session(
         # Move current-turn ledger entries into the sliding window
         ledger.flush_turn()
 
+        if game_time is not None:
+            from engine.needs import advance_needs
+
+            for cid in sorted(active_characters):
+                cs = characters[cid]
+                character = cs.character
+                if getattr(character, "current_hp", 0) <= 0:
+                    continue
+                losses = advance_needs(cs.condition, game_time.turn_duration)
+                if not losses:
+                    continue
+                damage = min(character.current_hp, sum(losses.values()))
+                character.current_hp -= damage
+                causes = " and ".join(
+                    {"hunger": "starvation", "thirst": "dehydration"}[need] for need in losses
+                )
+                message = f"{_char_handle(cs, cid)} loses {damage} HP from {causes}."
+                if character.current_hp == 0:
+                    active_characters.discard(cid)
+                    if pending_scene_transition and pending_scene_transition[0] == cid:
+                        pending_scene_transition = None
+                    message += f" {_char_handle(cs, cid)} dies."
+                    ledger.permanent_events.append(f"[DEATH] {message}")
+                recent_events.append((turn_num, message))
+                _append_memory_note(cs, f"Turn {turn_num}: {message}")
+
         # Apply deferred scene transition after the turn's narration is emitted.
         # The next turn runs in the destination scene with its own geometry,
         # items, and active cast while preserving the acting player's state.
@@ -8661,6 +9226,18 @@ async def iter_session(
             actor_id, target_scene_name, actor_from_pos, source_scene_name, source_place_path = pending_scene_transition
             actor_cs = characters.get(actor_id)
             if actor_cs is not None:
+                # Preserve loose items and actor state in the source place
+                # before replacing its scene-local item/cast dictionaries.
+                _persist_world_state(
+                    characters=characters,
+                    current_positions=current_positions,
+                    items=items or {},
+                    scene_place_path=(
+                        getattr(scene_geometry, "place_path", "")
+                        if scene_geometry is not None else source_place_path
+                    ),
+                    game_time=game_time,
+                )
                 from engine.md_loader import configure_from_place_path
                 from engine.activation import initial_dormant_set
                 from engine.puzzles import PuzzleRegistry
@@ -8715,6 +9292,11 @@ async def iter_session(
                     character_roles.update(cfg.roles)
                     turn_cycle.character_roles = character_roles
 
+                    actor_pronouns = (character_pronouns or {}).get(actor_id)
+                    if actor_pronouns:
+                        cfg.character_pronouns[actor_id] = actor_pronouns
+                    character_pronouns = cfg.character_pronouns
+
                     game_state_summary = cfg.game_state_summary
                     geometry_summary = cfg.geometry_summary
                     scene_geometry = cfg.scene_geometry
@@ -8730,9 +9312,27 @@ async def iter_session(
                     cfg.items = items
                     cfg.game_time = game_time
 
+                    # The place loader can only restore its authored resident
+                    # cast. Add the carried actor first, then restore the
+                    # complete destination cast from world state so the player
+                    # is treated like every other character in this scene.
+                    if scene_geometry is not None:
+                        from engine.world_db import restore_place_state
+                        restore_place_state(
+                            target_place_path,
+                            characters=characters,
+                            starting_positions=scene_geometry.starting_positions,
+                            scene_geometry=scene_geometry,
+                        )
+
                     # Rebuild active set for the destination scene.
                     dormant = initial_dormant_set(characters)
-                    active_characters = set(characters.keys()) - dormant
+                    active_characters = {
+                        cid for cid, cs2 in characters.items()
+                        if cid not in dormant and (
+                            getattr(cs2.character, "hp", 0) <= 0 or cs2.character.current_hp > 0
+                        )
+                    }
 
                     # Position everyone at destination starts; actor uses their
                     # saved return anchor when stepping back out to Driftmoor.
@@ -8906,6 +9506,7 @@ async def run_session(
     on_turn: "Callable[[TurnResult], None] | None" = None,
     on_character_acted: "Callable[[str, int, dict, CharacterTurnResult], None] | None" = None,
     on_scene_transition: "Callable[[str, object], None] | None" = None,
+    scene_owner_id: str | None = None,
 ) -> SessionResult:
     """Run a complete game session and return all results.
 
@@ -8938,6 +9539,7 @@ async def run_session(
         initial_spell_runtime=initial_spell_runtime,
         on_character_acted=on_character_acted,
         on_scene_transition=on_scene_transition,
+        scene_owner_id=scene_owner_id,
     ):
         turns.append(turn_result)
         if on_turn is not None:

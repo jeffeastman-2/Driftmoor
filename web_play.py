@@ -74,7 +74,7 @@ def _latest_web_checkpoint_dir(scene: str, root: Path = Path("runtime/state")) -
     return max(candidates, key=lambda path: path.parent.name, default=None)
 
 
-def _latest_checkpoint_data(checkpoint_dir: Path) -> dict:
+def _latest_checkpoint_data(checkpoint_dir: Path, *, player_id: str | None = None) -> dict:
     """Checkpoint with the greatest engine turn number."""
     records = []
     for path in checkpoint_dir.glob("*.json"):
@@ -82,19 +82,44 @@ def _latest_checkpoint_data(checkpoint_dir: Path) -> dict:
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
+            if player_id is not None and player_id not in (data.get("current_positions") or {}):
+                continue
             records.append((int(data.get("turn", 0)), path.name, data))
         except (OSError, ValueError, TypeError, json.JSONDecodeError):
             continue
     return max(records, key=lambda record: (record[0], record[1]))[2] if records else {}
 
 
-def _visited_place_paths(checkpoint_dir: Path, current: str) -> set[str]:
+def _player_resume_checkpoint(checkpoint_dir: Path, latest: dict, player_id: str, *, records=None) -> dict:
+    """Recover from older runs whose last scene transition lost the player."""
+    positions = latest.get("current_positions")
+    if (not isinstance(positions, dict) or player_id in positions
+            or player_id in (latest.get("hp") or {})):
+        return latest
+    if records is None:
+        previous = _latest_checkpoint_data(checkpoint_dir, player_id=player_id)
+    else:
+        previous = next((turn for turn in reversed(records)
+                         if player_id in (turn.get("current_positions") or {})), {})
+    if (previous.get("scene_place_path")
+            and previous["scene_place_path"] != latest.get("scene_place_path")):
+        return previous
+    return latest
+
+
+def _visited_place_paths(checkpoint_dir: Path, current: str, player_id: str | None = None, *, records=None) -> set[str]:
     """Place paths recorded in this viewer's durable session history."""
     visited = {current.strip("/")}
-    for path in checkpoint_dir.glob("day*.json"):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+    if records is None:
+        records = []
+        for path in checkpoint_dir.glob("day*.json"):
+            try:
+                records.append(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError, TypeError):
+                continue
+    for data in records:
+        positions = data.get("current_positions")
+        if player_id is not None and isinstance(positions, dict) and player_id not in positions:
             continue
         place = str(data.get("scene_place_path") or "").strip("/")
         if place:
@@ -263,9 +288,12 @@ def _player_inventory(cs, items: dict | None) -> dict:
         current_hp = getattr(char, "current_hp", max_hp)
         hp_text = f"{current_hp}/{max_hp}"
     ac = getattr(char, "ac", None)
+    extensions = getattr(getattr(cs, "condition", None), "extensions", {})
+    needs = {kind: f"{extensions[kind]:.0%}" for kind in ("hunger", "thirst")
+             if kind in extensions}
     return {"hand": hand, "worn": worn, "carried": carried,
             "purse": format_coins(purse_cp) if purse_cp else "",
-            "hp": hp_text, "ac": ac}
+            "hp": hp_text, "ac": ac, **needs}
 
 
 _NAME_TITLES = {"sister", "brother", "father", "mother", "lord", "lady",
@@ -514,7 +542,11 @@ async def handle_map_visuals(request: web.Request) -> web.Response:
         records.append(rec)
 
     authored_positions = set()
-    place_text = place_path.read_text(encoding="utf-8") if place_path.is_file() else ""
+    from engine.world_db import authored_document_exists, read_authored_text
+    place_text = (
+        read_authored_text(place_path)
+        if authored_document_exists(place_path) or place_path.is_file() else ""
+    )
     initial_section = re.search(
         r"##\s+Initial Positions\b(.*?)(?=\n##\s+|\Z)", place_text, re.DOTALL
     )
@@ -754,7 +786,7 @@ def _render_map(app: web.Application, live_positions: dict | None = None) -> Non
             # Refresh faster than scene_runner's batch maps so per-initiative
             # moves are visible while watching live play.
             live_refresh_secs=4, start_characters=rt["start_characters"],
-            item_details=cfg.items or None, live_positions=live_positions,
+            item_details=cfg.items, live_positions=live_positions,
             start_positions=start_positions, scene_geometry=sg,
             editable_start_characters=editable_npcs,
             visited_places=rt.get("visited_places", set()))
@@ -804,12 +836,15 @@ async def _session_task(app: web.Application) -> None:
         game_state_summary=cfg.game_state_summary,
         geometry_summary=cfg.geometry_summary,
         scene_geometry=cfg.scene_geometry,
-        items=cfg.items or None, puzzles=cfg.puzzles,
+        # Keep the exact scene dictionary shared with the live map renderer;
+        # an empty dict is still the registry for runtime-created drops.
+        items=cfg.items, puzzles=cfg.puzzles,
         checkpoint_dir=cd, game_time=cfg.game_time,
         character_pronouns=cfg.character_pronouns or None,
         on_turn=lambda _tr: _render_map(app),
         on_character_acted=_on_character_acted,
         on_scene_transition=_on_scene_transition,
+        scene_owner_id=app["player"],
         start_turn=int(resume.get("start_turn", 1)),
         initial_history=resume.get("history", ""),
         initial_active_characters=resume.get("active_characters"),
@@ -879,14 +914,14 @@ input{flex:1;font:inherit;padding:7px 10px;background:#1a1a22;color:#e6e6e6;
 input:disabled{opacity:.5;cursor:not-allowed;}
 button{font:inherit;padding:7px 14px;cursor:pointer;}
 button:disabled{opacity:.5;cursor:not-allowed;}
-.status{padding:5px 14px;font-size:12px;letter-spacing:.03em;color:#8a8a99;
+.status{padding:3px 10px;font-size:11px;letter-spacing:.03em;color:#8a8a99;
   border-top:1px solid #2a2a33;transition:color .15s,background .15s;}
 .status.active{color:#7fd18c;background:#132015;font-weight:600;}
-.inv{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:6px 14px;
-  border-top:1px solid #2a2a33;font-size:13px;min-height:22px;}
-.inv .grp{display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
-.inv .lbl{color:#8a8a99;font-size:11px;text-transform:uppercase;letter-spacing:.05em;}
-.chip{display:inline-flex;gap:5px;align-items:center;padding:2px 9px;border-radius:12px;
+.inv{display:flex;gap:3px 8px;align-items:center;flex-wrap:wrap;padding:3px 10px;
+  border-top:1px solid #2a2a33;font-size:11px;line-height:1.25;}
+.inv .grp{display:flex;gap:3px 4px;align-items:center;flex-wrap:wrap;}
+.inv .lbl{color:#8a8a99;font-size:10px;text-transform:uppercase;letter-spacing:.05em;}
+.chip{display:inline-flex;gap:3px;align-items:center;padding:1px 5px;border-radius:9px;
   background:#1a1a22;border:1px solid #3a3a44;}
 .chip.hand{border-color:#4a90d9;background:#15212e;}
 .chip.worn{border-color:#7a6a3a;background:#1e1a10;}
@@ -894,7 +929,7 @@ button:disabled{opacity:.5;cursor:not-allowed;}
 .chip.hp{border-color:#c94a4a;background:#2a1414;color:#f0a0a0;font-weight:600;}
 .chip.ac{border-color:#6a8fae;background:#131c22;}
 .chip.empty{opacity:.8;font-style:italic;}
-.chip .ic{font-size:15px;line-height:1;}
+.chip .ic{font-size:12px;line-height:1;}
 </style></head><body>
 <header>__TITLE__ — you are playing in the browser</header>
 <div class='cols' id='cols'>
@@ -1010,7 +1045,9 @@ function renderInv(m){
     const hp=grp('HP',(m.hp?[{icon:'❤️',label:m.hp}]:[]),'hp');
     const ac=grp('AC',(m.ac!=null?[{icon:'🛡️',label:String(m.ac)}]:[]),'ac');
     const coin=grp('Coin',(m.purse?[{icon:'🪙',label:m.purse}]:[]),'coin');
-    const h=hp+ac+coin
+    const hunger=grp('Hunger',(m.hunger?[{icon:'',label:m.hunger}]:[]),'');
+    const thirst=grp('Thirst',(m.thirst?[{icon:'',label:m.thirst}]:[]),'');
+    const h=hp+ac+coin+hunger+thirst
         +grp('In hand',m.hand,'hand',{always:true,emptyText:'Nothing in hand'})
         +grp('Worn',m.worn,'worn')
     +grp('Carried',m.carried,'carried');  // (+ grp('Ingested',m.ingested,...) someday)
@@ -1113,24 +1150,46 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def main():
     args = _build_arg_parser().parse_args()
 
+    checkpoint_dir = None
+    records = []
+    if args.resume:
+        from engine.world_db import open_resume_world_database
+
+        database = open_resume_world_database()
+        checkpoint_dir = next(
+            (directory for directory in database.checkpoint_directories()
+             if directory.name == args.scene and directory.parent.name.endswith("__web__")),
+            None,
+        )
+        if checkpoint_dir is None:
+            raise SystemExit(f"--resume: no previous database turn found for {args.scene}.")
+        records = database.checkpoint_records(checkpoint_dir)
+    else:
+        from engine.world_db import reset_world_database
+
+        reset_world_database()
     base_cfg = configure_from_md(Path("scenes") / f"{args.scene}.md")
     cfg = base_cfg
-    checkpoint_dir = None
     checkpoint_data: dict = {}
-    if args.resume:
-        checkpoint_dir = _latest_web_checkpoint_dir(args.scene)
-        if checkpoint_dir is not None:
-            checkpoint_data = _latest_checkpoint_data(checkpoint_dir)
-            place_path = _resume_place_path(args.scene, checkpoint_data)
-            if place_path and place_path != f"places/{args.scene}":
-                cfg = configure_from_place_path(
-                    place_path, game_time=base_cfg.game_time)
-                # Place-local configs contain residents, while the original
-                # scene config owns the transport-backed player.
-                if args.player in base_cfg.characters:
-                    cfg.characters[args.player] = base_cfg.characters[args.player]
-                    if args.player in base_cfg.roles:
-                        cfg.roles[args.player] = base_cfg.roles[args.player]
+    recovered_player_scene = False
+    if checkpoint_dir is not None:
+        latest_checkpoint = records[-1]
+        checkpoint_data = _player_resume_checkpoint(
+            checkpoint_dir, latest_checkpoint, args.player, records=records,
+        )
+        recovered_player_scene = checkpoint_data is not latest_checkpoint
+        place_path = _resume_place_path(args.scene, checkpoint_data)
+        if place_path and place_path != f"places/{args.scene}":
+            cfg = configure_from_place_path(
+                place_path, game_time=base_cfg.game_time)
+            # Place-local configs contain residents, while the original
+            # scene config owns the transport-backed player.
+            if args.player in base_cfg.characters:
+                cfg.characters[args.player] = base_cfg.characters[args.player]
+                if args.player in base_cfg.roles:
+                    cfg.roles[args.player] = base_cfg.roles[args.player]
+                if args.player in base_cfg.character_pronouns:
+                    cfg.character_pronouns[args.player] = base_cfg.character_pronouns[args.player]
     if args.player not in cfg.characters:
         raise SystemExit(
             f"No character '{args.player}' in {args.scene}. "
@@ -1148,8 +1207,27 @@ def main():
         (
             last_turn, last_minutes, history, active, positions,
             examination_state, spell_runtime,
-        ) = load_resume_state(checkpoint_dir, cfg.characters)
-        restore_item_ownership(checkpoint_dir, cfg.items, cfg.characters)
+        ) = load_resume_state(
+            checkpoint_dir, cfg.characters,
+            through_turn=checkpoint_data["turn"] if recovered_player_scene else None,
+            records=records,
+        )
+        if recovered_player_scene:
+            from engine.world_db import restore_place_state
+
+            restore_place_state(place_path, characters=cfg.characters, items=cfg.items,
+                                scene_geometry=cfg.scene_geometry)
+            for cid, position in cfg.scene_geometry.starting_positions.items():
+                if cid in positions:
+                    zone = cfg.scene_geometry.zone_at(position) or positions[cid][2]
+                    positions[cid] = (position.x, position.y, zone.upper())
+            # Retain existing checkpoint history and continue at a new turn ID.
+            last_turn = latest_checkpoint["turn"]
+            clock = latest_checkpoint.get("game_time")
+            if clock:
+                last_minutes = clock["day"] * 24 * 60 + clock["hour"] * 60 + clock["minute"]
+        else:
+            restore_item_ownership(checkpoint_dir, cfg.items, cfg.characters, record=latest_checkpoint)
         if cfg.game_time is not None and last_minutes is not None:
             cfg.game_time.day = last_minutes // (24 * 60)
             remainder = last_minutes % (24 * 60)
@@ -1169,12 +1247,15 @@ def main():
         "config": cfg,
         "scene": args.scene,
         "visited_places": _visited_place_paths(
-            checkpoint_dir, cfg.scene_geometry.place_path
+            checkpoint_dir, cfg.scene_geometry.place_path, args.player, records=records
         ),
     }
     app["player"] = args.player
     app["checkpoint_dir"] = checkpoint_dir
-    app["turns"] = args.turns or cfg.default_turns or 40
+    # Interactive browser sessions should stay open by default. Authored
+    # default_turns values are useful for finite scene runs, but made the
+    # browser appear hung when it silently stopped accepting input at that cap.
+    app["turns"] = args.turns if args.turns is not None else 40
     app["resume_state"] = resume_state
     # Party = characters active from turn 1; only these seed the turn-0 map, so
     # dormant creatures (e.g. a lurking spider) stay fogged until discovered.

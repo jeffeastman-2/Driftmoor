@@ -169,6 +169,22 @@ class _CatalogEntity:
         return "catalog"
 
 
+class DriftmoorSurfacePolicy:
+    """Validate item-on-surface modifiers using live placement state."""
+
+    def applies_to(self, pp_vector) -> bool:
+        return pp_vector.isa("surface_on")
+
+    def validate(self, pp_vector, obj1, obj2) -> bool:
+        from engine.manipulation import is_on_surface
+
+        return (
+            self.applies_to(pp_vector)
+            and isinstance(obj1, _ItemEntity) and isinstance(obj2, _ItemEntity)
+            and is_on_surface(obj1.item, obj2.item)
+        )
+
+
 class DriftmoorSceneAdapter:
     def __init__(
         self,
@@ -193,6 +209,7 @@ class DriftmoorSceneAdapter:
         self._actor_zone = (actor_zone or "").upper()
         self._positions = current_positions or {}
         self._recent = list(recent or [])
+        self._recent_group = ()
         self._empty_vector = VectorSpace()  # shared, for string-matched items
 
         # Property dims present in this scene — used to detect whether a query
@@ -229,10 +246,20 @@ class DriftmoorSceneAdapter:
         results.sort(key=lambda pair: pair[0], reverse=True)
         return results
 
+    def remember_item(self, item) -> None:
+        """Record an item referenced by a successfully executed action."""
+        self._recent.append(self._item_entity(item))
+
+    def remember_group(self, entities: Iterable) -> None:
+        """Record an explicitly established plural referent."""
+        members = {(entity.kind, entity.entity_id): entity for entity in entities}
+        if len(members) > 1:
+            self._recent_group = tuple(members.values())
+
     def resolve_pronoun(self, pronoun: str) -> List[object]:
         p = (pronoun or "").lower()
         if p in ("they", "them"):
-            return [e for _, e in self._all_entities()]
+            return list(self._recent_group)
         if p in ("it", "its"):
             return [self._recent[-1]] if self._recent else []
         return []
@@ -441,9 +468,4 @@ class DriftmoorSceneAdapter:
                 score = 0.6 * len(shared) / len(want) if want and shared else 0.0
             if score > 0:
                 out.append((score, ent))
-        return out
-
-    def _all_entities(self) -> List[Tuple[float, object]]:
-        out = [(1.0, self._item_entity(it)) for it in self._items.values()]
-        out.extend((1.0, ent) for ent in self._char_entities.values())
         return out

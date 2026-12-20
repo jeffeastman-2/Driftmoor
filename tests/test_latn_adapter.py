@@ -93,7 +93,27 @@ def test_recipient_and_object_ground_in_transfer():
     assert "banded_mace" in grounded
 
 
-def test_pronoun_they_returns_all_entities():
-    lex, adapter, ex = _scene()
-    ids = {e.entity_id for e in adapter.resolve_pronoun("they")}
-    assert {"amara", "kael", "borin", "banded_mace", "patch"} <= ids
+@pytest.mark.parametrize("pronoun", ["they", "them"])
+def test_plural_pronoun_requires_an_established_group(pronoun):
+    _, adapter, _ = _scene()
+
+    assert adapter.resolve_pronoun(pronoun) == []
+
+
+def test_plural_promise_refreshes_to_the_established_group():
+    from engine.latn import force_grounding
+
+    lex, adapter, executor = _scene()
+    with use_lexicon(lex):
+        pronoun = next(np for np in executor.execute_layer2("them").noun_phrases
+                       if np.pronoun == "them")
+        group = [
+            force_grounding(executor.execute_layer2(name).noun_phrases[0])["scene_objects"][0]
+            for name in ("Amara", "Kael")
+        ]
+
+    # Force once before establishing the group to exercise the cached promise.
+    force_grounding(pronoun)
+    adapter.remember_group(group)
+    assert {entity.entity_id for entity in
+            force_grounding(pronoun, refresh=True)["scene_objects"]} == {"amara", "kael"}

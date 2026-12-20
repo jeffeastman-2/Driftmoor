@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from engine.world_db import read_authored_text
 from models.character import Character, PlayerCharacter, NPC
 from models.game_state import GameState
 from models.place import Place
@@ -49,7 +50,7 @@ def _load_readme(scenario_dir: Path) -> str:
     global _README_CACHE
     if _README_CACHE is None:
         readme = scenario_dir / "README.md"
-        _README_CACHE = readme.read_text(encoding="utf-8").strip()
+        _README_CACHE = read_authored_text(readme, default="").strip()
     return _README_CACHE
 
 

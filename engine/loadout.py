@@ -110,6 +110,21 @@ def is_wielding(cs, weapon: Weapon) -> bool:
     return weapon.id in (getattr(cs, "wielded", None) or [])
 
 
+def furniture_lift_limit(cs) -> float:
+    """Remaining carrying capacity in pounds at 15 lb per point of Strength."""
+    strength = max(0, getattr(cs.character, "strength", 10))
+    weight = sum(thing.weight_lb * thing.quantity for thing in (cs.pack or []))
+    return max(0.0, 15 * strength - weight)
+
+
+def combat_armor_class(cs) -> int:
+    """Add improvised shield protection while the object is actually in hand."""
+    ac = getattr(cs.character, "ac", 10)
+    if any("improvised_shield" in (weapon.properties or []) for weapon in wielded_weapons(cs)):
+        return ac + 1
+    return ac
+
+
 def can_wield(cs, weapon: Weapon) -> bool:
     """True if the weapon fits in the free hands (naturals always fit)."""
     need = weapon_hands(weapon)

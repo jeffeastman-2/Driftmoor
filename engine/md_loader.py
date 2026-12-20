@@ -29,6 +29,7 @@ Initial scene prose lives in PLACE.md under:
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -38,6 +39,12 @@ from engine.player_router import PlayerLeft, PlayerRight
 from engine.scene_manager import RoleSet
 from engine.session import CharacterSession
 from engine.weapon_loader import load_weapons, load_armors, parse_character_weapons
+from engine.world_db import (
+    authored_document_exists,
+    authored_document_paths,
+    read_authored_record,
+    read_authored_text,
+)
 from models.character import PlayerCharacter, NPC, Creature
 from models.condition import CharacterCondition, NeurochemicalState, DimensionProfile
 from models.geometry_loader import load_geometry
@@ -68,7 +75,7 @@ _SOUL_APPEND = (
 # ---------------------------------------------------------------------------
 
 def _load(path: Path) -> str:
-    return path.read_text(encoding="utf-8").strip() if path.exists() else ""
+    return read_authored_text(path, default="").strip()
 
 
 def _extract_section(text: str, heading: str) -> str:
@@ -611,7 +618,7 @@ def _apply_equipment(session, id_stats, cfg, weapon_library, armor_library,
     if free_text:
         session.character.equipment = free_text
     # Seed hunger/thirst when the character carries food/drink, so consuming
-    # visibly reduces them (until a needs tick drives them over time).
+    # visibly reduces them from the start of a new run.
     if getattr(session, "condition", None) is not None and any(
             (EDIBLE in t.affordances or DRINKABLE in t.affordances) for t in pack):
         ext = session.condition.extensions
@@ -762,7 +769,7 @@ def parse_scene_introductions(place_text: str) -> dict[str, str]:
 # Game state sections parser
 # ---------------------------------------------------------------------------
 
-def _assemble_game_state(section_text: str) -> str:
+def _assemble_game_state(section_text: str, *, load_text=_load) -> str:
     """Build game_state_summary from ``## Game State Sections`` bullets.
 
     Each bullet has the form::
@@ -797,15 +804,15 @@ def _assemble_game_state(section_text: str) -> str:
             file_ref = m_f.group(1).strip()
             if "#" in file_ref:
                 file_path, _, section_name = file_ref.partition("#")
-                file_text = _load(ROOT / file_path.strip())
+                file_text = load_text(ROOT / file_path.strip())
                 content = _extract_section(file_text, section_name.strip())
             else:
-                content = _load(ROOT / file_ref)
+                content = load_text(ROOT / file_ref)
         elif not left:
             # No "|" separator — entire line interpreted as bare "file: …"
             m_bare = re.match(r"file:\s*(.+)", line, re.IGNORECASE)
             if m_bare:
-                content = _load(ROOT / m_bare.group(1).strip())
+                content = load_text(ROOT / m_bare.group(1).strip())
 
         if not content:
             continue
@@ -839,6 +846,11 @@ def _build_condition(char_id: str, char_name: str, cfg: dict[str, str]) -> Chara
         character_name=char_name,
         state=state,
         profiles=profiles,
+        need_hours_to_max={
+            need: float(cfg[f"{need}_hours_to_max"])
+            for need in ("hunger", "thirst")
+            if f"{need}_hours_to_max" in cfg
+        },
     )
 
 
@@ -846,20 +858,42 @@ def _build_condition(char_id: str, char_name: str, cfg: dict[str, str]) -> Chara
 # Character builders
 # ---------------------------------------------------------------------------
 
+def parse_actor_record(text: str, kind: str) -> dict:
+    """Import mechanical fields separately from the actor's prompt lines."""
+    from dataclasses import asdict
+    from models.character_loader import _parse_purse
+    from models.spellcasting import parse_spellcasting
+
+    record = {"prompt_lines": text.strip().splitlines()}
+    if kind == "identity":
+        record["stats"] = parse_identity_stats(text)
+        record["purse_cp"] = _parse_purse(text)
+        profile = parse_spellcasting(_extract_section(text, "Spells"))
+        record["spellcasting"] = asdict(profile) if profile else None
+    elif kind == "creature":
+        record["stats"] = parse_creature_stats(text)
+    return record
+
+
+def _actor_record(path: Path, kind: str) -> dict:
+    record = read_authored_record(path, kind)
+    return record if record is not None else parse_actor_record(_load(path), kind)
+
+
 def _build_player_or_npc(
     char_id: str,
     cfg: dict[str, str],
     introductions: dict[str, str],
 ) -> CharacterSession:
-    identity_text = _load(ROOT / cfg["identity_file"])
-    s = parse_identity_stats(identity_text)
+    identity = _actor_record(ROOT / cfg["identity_file"], "identity")
+    s = identity["stats"]
 
     # A named NPC may inherit combat statistics from a reusable Appendix-B-
     # style archetype while retaining their own identity and soul.  Explicit
     # scene values remain authoritative over the referenced stat block.
     stat_block = None
     if cfg.get("type", "player") == "npc" and cfg.get("stat_block_file"):
-        stat_block = parse_creature_stats(_load(ROOT / cfg["stat_block_file"]))
+        stat_block = _actor_record(ROOT / cfg["stat_block_file"], "creature")["stats"]
 
     # scene-config overrides take precedence over parsed stats
     hp_default = stat_block["hp"] if stat_block else s["hp"]
@@ -875,8 +909,7 @@ def _build_player_or_npc(
     # Starting coin from the identity's "- **Purse:** N gp" line. Without this,
     # md-loaded characters default to 0 cp and can't afford anything (the other
     # loader, character_loader.load_player_character, already reads it).
-    from models.character_loader import _parse_purse
-    purse_cp = _parse_purse(identity_text)
+    purse_cp = identity["purse_cp"]
 
     if char_type == "player":
         character = PlayerCharacter(
@@ -929,14 +962,19 @@ def _build_player_or_npc(
     # here so authored spells (including high-level utility spells such as
     # Teleport) work in interactive scenes instead of existing only as prose.
     if char_type == "player":
-        from models.spellcasting import parse_spellcasting
-        character.spellcasting = parse_spellcasting(
-            _extract_section(identity_text, "Spells")
-        )
+        from models.spellcasting import Spell, SpellcastingProfile
+
+        profile = identity["spellcasting"]
+        if profile is not None:
+            for key in ("cantrips", "prepared", "known"):
+                profile[key] = [Spell(**entry) for entry in profile[key]]
+            for key in ("spell_slots_max", "spell_slots_used"):
+                profile[key] = {int(level): count for level, count in profile[key].items()}
+            character.spellcasting = SpellcastingProfile(**profile)
 
     soul = ""
     if cfg.get("soul_file"):
-        soul = _load(ROOT / cfg["soul_file"])
+        soul = "\n".join(_actor_record(ROOT / cfg["soul_file"], "soul")["prompt_lines"])
     if soul:
         soul += _SOUL_APPEND
 
@@ -954,7 +992,7 @@ def _build_player_or_npc(
         character=character,
         condition=_build_condition(char_id, name.split()[0], cfg),
         soul=soul,
-        identity=identity_text,
+        identity="\n".join(identity["prompt_lines"]),
         initial_scene=initial_scene,
         scene_handle=cfg.get("scene_handle", ""),
     )
@@ -1023,8 +1061,9 @@ def _build_creature(
     cfg: dict[str, str],
     introductions: dict[str, str],
 ) -> CharacterSession:
-    creature_text = _load(ROOT / cfg["creature_file"])
-    s = parse_creature_stats(creature_text)
+    creature = _actor_record(ROOT / cfg["creature_file"], "creature")
+    creature_text = "\n".join(creature["prompt_lines"])
+    s = creature["stats"]
     name = cfg.get("name", s["name"]) or char_id
 
     character = Creature(
@@ -1060,7 +1099,7 @@ def _build_creature(
     # Soul: soul_file > inline soul > creature_text
     soul = ""
     if cfg.get("soul_file"):
-        soul = _load(ROOT / cfg["soul_file"])
+        soul = "\n".join(_actor_record(ROOT / cfg["soul_file"], "soul")["prompt_lines"])
     elif cfg.get("soul"):
         soul = cfg["soul"]
     else:
@@ -1070,7 +1109,7 @@ def _build_creature(
     # Identity: identity_file > inline identity > creature_text
     identity = ""
     if cfg.get("identity_file"):
-        identity = _load(ROOT / cfg["identity_file"])
+        identity = "\n".join(_actor_record(ROOT / cfg["identity_file"], "identity")["prompt_lines"])
     elif cfg.get("identity"):
         identity = cfg["identity"]
     else:
@@ -1095,7 +1134,56 @@ def _build_creature(
 # Top-level entry point
 # ---------------------------------------------------------------------------
 
-def configure_from_md(config_path: Path, game_time: GameTime | None = None, self_dm: bool = False):
+def parse_scene_config_record(text: str, *, load_text=_load) -> dict:
+    """Parse authored scene inputs into a JSON-ready record at import time."""
+    return {
+        "scene": _parse_meta(_extract_section(text, "Scene")),
+        "time": _parse_meta(_extract_section(text, "Time")),
+        "dm": _parse_meta(_extract_section(text, "DM")),
+        "introductions": parse_scene_introductions(text),
+        "characters": _parse_all_char_sections(text),
+        "positions": _parse_initial_positions(text),
+        "game_state_summary": _assemble_game_state(
+            _extract_section(text, "Game State Sections"), load_text=load_text,
+        ),
+    }
+
+
+def _scene_config_record(path: Path) -> dict:
+    record = read_authored_record(path, "scene_config")
+    return record if record is not None else parse_scene_config_record(_load(path))
+
+
+def _geometry_prompt_summary(data: dict) -> str:
+    """Render imported geometry compactly for adjudication prompts."""
+    lines = [f"{data['name']} ({data['width']:g} × {data['height']:g} ft)"]
+    for heading, entries in (
+        ("Zones", {name: zone["vertices"] for name, zone in data["zones"].items()}),
+        ("Landmarks", data["landmarks"]),
+        ("Connections", data["connections"]),
+    ):
+        if entries:
+            lines.append(heading)
+        for name, value in entries.items():
+            if isinstance(value, dict):
+                value = [value[axis] for axis in ("x", "y", "z")]
+            lines.append(f"- {name}: {json.dumps(value, separators=(',', ':'))}")
+    if data["impassable"]:
+        lines.append("Movement is constrained by engine-checked walls and impassable terrain.")
+    for boundary in data["boundaries"]:
+        blocked = ", ".join(boundary["blocks"])
+        lines.append(f"- Boundary {boundary['name']} blocks {blocked}: {boundary['effect']}")
+    return "\n".join(lines)
+
+
+def configure_from_md(
+    config_path: Path,
+    game_time: GameTime | None = None,
+    self_dm: bool = False,
+    *,
+    config_text: str | None = None,
+    config_record: dict | None = None,
+):
     """Return a SceneConfig loaded from a scene .md file (scenes/<name>.md).
 
     The SceneConfig class is imported lazily from engine.scene_runner to avoid
@@ -1103,10 +1191,15 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
     """
     from engine.scene_runner import SceneConfig
 
-    text = _load(config_path)
+    if config_record is not None:
+        record = config_record
+    elif config_text is not None:
+        record = parse_scene_config_record(config_text.strip())
+    else:
+        record = _scene_config_record(config_path)
 
     # ── Scene metadata ──────────────────────────────────────────────────────
-    scene_meta = _parse_meta(_extract_section(text, "Scene"))
+    scene_meta = record["scene"]
     scene_name          = scene_meta["scene_name"]
     title               = scene_meta.get("title", scene_name.upper())
     narrative_title     = scene_meta.get("narrative_title", title)
@@ -1118,7 +1211,7 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
 
     # ── Time ────────────────────────────────────────────────────────────────
     if game_time is None:
-        time_meta = _parse_meta(_extract_section(text, "Time"))
+        time_meta = record["time"]
         if time_meta:
             game_time = GameTime(
                 hour=int(time_meta.get("hour", 12)),
@@ -1130,23 +1223,17 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
             )
 
     # ── DM ──────────────────────────────────────────────────────────────────
-    dm_meta     = _parse_meta(_extract_section(text, "DM"))
+    dm_meta     = record["dm"]
     dm_provider = dm_meta.get("provider", "ollama")
     dm_model    = dm_meta.get("model", "gemma4:26b")
     dm_delay    = float(dm_meta.get("call_delay", 2.0))
     dm_llm      = make_call_llm(dm_provider, dm_model, call_delay=dm_delay)
 
     # ── Scene introductions — scene .md first, PLACE.md as fallback ─────────
-    introductions: dict[str, str] = parse_scene_introductions(text)
-    place_text = ""
-    if place_file:
-        place_text = _load(ROOT / place_file)
-        if not introductions:
-            introductions = parse_scene_introductions(place_text)
-        elif place_text:
-            # Merge place introductions (NPCs) with scene introductions (players)
-            place_intros = parse_scene_introductions(place_text)
-            introductions.update(place_intros)
+    introductions = dict(record["introductions"])
+    place_record = _scene_config_record(ROOT / place_file) if place_file else None
+    if place_record:
+        introductions.update(place_record["introductions"])
 
     # ── Geometry ─────────────────────────────────────────────────────────────
     geometry_summary = ""
@@ -1154,8 +1241,9 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
     geo_path: Path | None = None
     if geometry_file:
         geo_path = ROOT / geometry_file
-        geometry_summary = _load(geo_path)
-        if geo_path.exists():
+        geometry_data = read_authored_record(geo_path, "geometry")
+        geometry_summary = _geometry_prompt_summary(geometry_data) if geometry_data is not None else _load(geo_path)
+        if authored_document_exists(geo_path):
             scene_geometry = load_geometry(geo_path)
         else:
             geo_path = None
@@ -1169,21 +1257,28 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
         scene_dir = geo_path.parent
         zones_dir = scene_dir / "zones"
         contents_path = scene_dir / "CONTENTS.md"
+        zone_docs = [
+            ROOT / doc for doc in authored_document_paths(zones_dir)
+            if (ROOT / doc).parent == zones_dir
+        ]
         from models.contents_loader import (
             load_contents_with_geometry,
             load_zone_contents_with_geometry,
+            merge_item_geometry,
         )
         try:
             # Prefer per-zone source files when present; fall back to legacy
             # scene-level CONTENTS.md for older scenes.
-            if zones_dir.exists() and any(zones_dir.glob("*.md")):
+            if zone_docs:
                 items = load_zone_contents_with_geometry(
                     zones_dir, geo_path, scene_geometry=scene_geometry,
                 )
-            elif contents_path.exists():
+            elif authored_document_exists(contents_path):
                 items = load_contents_with_geometry(
                     contents_path, geo_path, scene_geometry=scene_geometry,
                 )
+            else:
+                items = merge_item_geometry({}, geo_path, scene_geometry)
         except Exception as e:  # pragma: no cover - logged for diagnostics
             import sys
             src = str(zones_dir if zones_dir.exists() else contents_path)
@@ -1203,13 +1298,13 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
     if geo_path is not None:
         zones_dir = geo_path.parent / "zones"
         contents_path = geo_path.parent / "CONTENTS.md"
-        if (zones_dir.exists() and any(zones_dir.glob("*.md"))) or contents_path.exists():
+        if zone_docs or authored_document_exists(contents_path):
             from models.contents_loader import load_puzzles, load_zone_puzzles
             from engine.puzzles import build_registry
             try:
                 specs = (
                     load_zone_puzzles(zones_dir)
-                    if zones_dir.exists() and any(zones_dir.glob("*.md"))
+                    if zone_docs
                     else load_puzzles(contents_path)
                 )
                 puzzle_registry = build_registry(specs)
@@ -1252,17 +1347,14 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
     # Parse characters from both the scene .md and place_file (if present).
     # NPCs come from place_file; players come from the scene .md.
     # When both define the same character, the scene .md takes precedence.
-    char_cfgs = _parse_all_char_sections(text)
-    if place_text:
-        place_char_cfgs = _parse_all_char_sections(place_text)
-        for char_id, position in _parse_initial_positions(place_text).items():
+    char_cfgs = {char_id: dict(cfg) for char_id, cfg in record["characters"].items()}
+    if place_record:
+        place_char_cfgs = {char_id: dict(cfg) for char_id, cfg in place_record["characters"].items()}
+        for char_id, position in place_record["positions"].items():
             if char_id in place_char_cfgs:
                 place_char_cfgs[char_id]["position"] = position
-        # Merge: place NPCs first, then overlay scene config (scene takes precedence)
-        merged = {**place_char_cfgs, **char_cfgs}
-        char_cfgs = merged
-    # Scene-file placement can override PLACE placement for legacy scenarios.
-    for char_id, position in _parse_initial_positions(text).items():
+        char_cfgs = {**place_char_cfgs, **char_cfgs}
+    for char_id, position in record["positions"].items():
         if char_id in char_cfgs:
             char_cfgs[char_id]["position"] = position
     
@@ -1281,7 +1373,7 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
         # neurochemistry there.
         id_stats: dict = {}
         if cfg.get("identity_file"):
-            id_stats = parse_identity_stats(_load(ROOT / cfg["identity_file"]))
+            id_stats = _actor_record(ROOT / cfg["identity_file"], "identity")["stats"]
             _merge_identity_defaults(cfg, id_stats)
             for dim in _NEUROCHEMICALS:
                 for suffix in ("", "_baseline", "_volatility"):
@@ -1295,10 +1387,8 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
             creature_path = ROOT / cfg["creature_file"]
             template_identity = creature_path.parent / "IDENTITY.md"
             configured_identity = ROOT / cfg["identity_file"] if cfg.get("identity_file") else None
-            if template_identity.exists() and template_identity != configured_identity:
-                template_stats = parse_identity_stats(
-                    template_identity.read_text(encoding="utf-8")
-                )
+            if authored_document_exists(template_identity) and template_identity != configured_identity:
+                template_stats = _actor_record(template_identity, "identity")["stats"]
                 _merge_identity_defaults(cfg, template_stats)
                 if not id_stats.get("native_attacks") and template_stats.get("native_attacks"):
                     id_stats["native_attacks"] = template_stats["native_attacks"]
@@ -1314,10 +1404,8 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
         if cfg.get("type") == "npc" and cfg.get("stat_block_file"):
             stat_path = ROOT / cfg["stat_block_file"]
             archetype_identity = stat_path.parent / "IDENTITY.md"
-            if archetype_identity.exists():
-                archetype_stats = parse_identity_stats(
-                    archetype_identity.read_text(encoding="utf-8")
-                )
+            if authored_document_exists(archetype_identity):
+                archetype_stats = _actor_record(archetype_identity, "identity")["stats"]
                 _merge_identity_defaults(cfg, archetype_stats)
                 if not id_stats.get("native_attacks") and archetype_stats.get("native_attacks"):
                     id_stats["native_attacks"] = archetype_stats["native_attacks"]
@@ -1426,8 +1514,7 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
     _warn_unarmed_combatants(characters, scene_name)
 
     # ── Game State Sections ───────────────────────────────────────────────────
-    gs_text          = _extract_section(text, "Game State Sections")
-    game_state_summary = _assemble_game_state(gs_text)
+    game_state_summary = record["game_state_summary"]
 
     # Fallback: geometry text alone
     if not game_state_summary and geometry_summary:
@@ -1444,10 +1531,17 @@ def configure_from_md(config_path: Path, game_time: GameTime | None = None, self
                 narrative_model = cfg.get("model", dm_model)
                 break
 
-    # Scene-authored placement is the source of truth: carry the resolved
-    # positions on the geometry object so turn-0 seeding (engine.session) and any
-    # other consumer of ``scene_geometry.starting_positions`` reads the scene.
-    # GEOMETRY is a pure stage and no longer seeds these.
+    # Scene-authored placement seeds new entities; world state then restores
+    # persistent positions and mutable character/item state.
+    if scene_geometry is not None and scene_geometry.place_path:
+        from engine.world_db import restore_place_state
+        restore_place_state(
+            scene_geometry.place_path,
+            characters=characters,
+            items=items,
+            starting_positions=scene_starting_positions,
+            scene_geometry=scene_geometry,
+        )
     if scene_geometry is not None:
         scene_geometry.starting_positions = scene_starting_positions
 
@@ -1495,32 +1589,20 @@ def configure_from_place_path(
     place_file_rel = f"scenario/{place_rel}/PLACE.md"
     geometry_file_rel = f"scenario/{place_rel}/GEOMETRY.md"
 
-    _AUTOGEN_SCENES_DIR.mkdir(parents=True, exist_ok=True)
     cfg_path = _AUTOGEN_SCENES_DIR / f"{scene_name}.md"
-    cfg_text = (
-        f"# Scene Config - {title}\n\n"
-        "## Scene\n"
-        f"- **scene_name:** {scene_name}\n"
-        f"- **title:** {title}\n"
-        f"- **narrative_title:** {title}\n"
-        f"- **transcript_title:** {title}\n"
-        f"- **character_summary:** {title}\n"
-        "- **default_turns:** 4\n"
-        f"- **geometry_file:** {geometry_file_rel}\n"
-        f"- **place_file:** {place_file_rel}\n\n"
-        "## Time\n"
-        f"- **hour:** {(game_time.hour if game_time else 12)}\n"
-        f"- **minute:** {(game_time.minute if game_time else 0)}\n"
-        f"- **day:** {(game_time.day if game_time else 1)}\n"
-        f"- **season:** {(game_time.season if game_time else 'spring')}\n"
-        f"- **turn_duration:** {(game_time.turn_duration if game_time else 10)}\n\n"
-        "## DM\n"
-        "- **provider:** ollama\n"
-        "- **model:** gemma4:26b\n\n"
-        "## Scene Notes\n\n"
-        "Autogenerated from place data.\n"
-    )
-    if not cfg_path.exists() or cfg_path.read_text(encoding="utf-8") != cfg_text:
-        cfg_path.write_text(cfg_text, encoding="utf-8")
-
-    return configure_from_md(cfg_path, game_time=game_time, self_dm=self_dm)
+    cfg_record = {
+        "scene": {
+            "scene_name": scene_name,
+            "title": title,
+            "character_summary": title,
+            "geometry_file": geometry_file_rel,
+            "place_file": place_file_rel,
+        },
+        "time": {"hour": 12, "minute": 0, "day": 1, "season": "spring", "turn_duration": 10},
+        "dm": {},
+        "introductions": {},
+        "characters": {},
+        "positions": {},
+        "game_state_summary": "",
+    }
+    return configure_from_md(cfg_path, game_time=game_time, self_dm=self_dm, config_record=cfg_record)

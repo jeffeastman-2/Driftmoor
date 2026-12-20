@@ -207,6 +207,36 @@ def test_infer_movement_target_grounds_feature():
     assert dest == (12.0, 34.0, 0.0)
 
 
+def test_runtime_dropped_weapon_resolves_as_pickup_without_authored_interaction():
+    from models.space_time import Position
+    from models.thing import Thing, derive_affordances
+    from models.weapon import Weapon
+
+    items, chars = _scene()
+    weapon = Weapon(
+        id="dagger", name="Dagger", damage_dice="1d4",
+        damage_type="piercing", properties=["finesse", "light", "thrown"],
+    )
+    dropped = Thing(
+        id="dagger", label="Dagger", pickable=True, weapon=weapon,
+        holder=None, position=Position(437.0, 345.0), zone="TOWN_COMMON",
+    )
+    derive_affordances(dropped)
+    items["dagger"] = dropped
+
+    result = latn_integration.resolve_item_interaction(
+        intent_text="I pick up the dagger",
+        interaction_target="Dagger",
+        items=items,
+        characters=chars,
+        character_zone="TOWN_COMMON",
+    )
+
+    assert result is not None
+    assert result[0] is dropped
+    assert result[1].verb == "take"
+
+
 def test_infer_movement_distance_reads_word_number():
     items, chars = _scene()
     dist = latn_integration.infer_movement_distance(
@@ -255,3 +285,105 @@ def test_direction_and_feet_tokens_have_semantic_dims():
         return False
 
     assert _carries_unit_ft()
+
+
+@pytest.mark.parametrize("question", [
+    "do you have anything to eat",
+    "do you have any food",
+    "What do you have to eat?",
+])
+def test_food_questions_list_only_priced_edible_goods(question):
+    from models.shop_catalog import ShopCatalog
+    from models.thing import DRINKABLE, EDIBLE, Thing
+
+    entries = ShopCatalog([
+        Thing(id="stew", name="Lamb Stew", price="2 sp", vendor_id="tess", affordances={EDIBLE}),
+        Thing(id="ale", name="Driftmoor Ale", price="4 cp", vendor_id="tess", affordances={DRINKABLE}),
+        Thing(id="room", name="Room rental", price="5 sp", vendor_id="tess"),
+    ]).entries_for("tess")
+    assert latn_integration.resolve_query(question, {}, {}, "", entries) == (
+        "Food available: Lamb Stew (2 sp)."
+    )
+    assert latn_integration.resolve_query(question, {}, {}, "", []) == (
+        "No food is listed for sale here."
+    )
+
+
+def test_room_requests_quote_lodging_and_legacy_lodging_is_excluded_from_food():
+    from models.shop_catalog import ShopCatalog
+    from models.thing import EDIBLE, Thing
+
+    entries = ShopCatalog([
+        Thing(id="basic_room_per_night", name="Basic room (per night)",
+              price="5 sp", vendor_id="martha", category="service"),
+        Thing(id="storage_shed_overflow_per_night", name="Storage shed overflow (per night)",
+              price="2 sp", vendor_id="martha", affordances={EDIBLE}),
+        Thing(id="stew", name="Lamb Stew", price="2 sp", vendor_id="martha", affordances={EDIBLE}),
+    ]).entries_for("martha")
+
+    for text in ("hello, can I get a room?", "can I rent a room?", "I'd like a room"):
+        answer = latn_integration.resolve_query(text, {}, {}, "", entries)
+        assert answer.startswith("Lodging rates:")
+        assert "Basic room (per night) (5 sp)" in answer
+        assert "Lamb Stew" not in answer
+
+    assert latn_integration.resolve_query("do you have any food", {}, {}, "", entries) == (
+        "Food available: Lamb Stew (2 sp)."
+    )
+
+
+def test_surface_pp_filters_grounded_noun_phrase():
+    from engine.latn import use_spatial_policy
+    from engine.latn_adapter import DriftmoorSurfacePolicy
+    from engine.manipulation import place_on_surface, resolve_surface_pickup
+    from models.space_time import Position
+    from models.thing import SUPPORTS_ITEMS, Thing
+
+    table_2 = Thing("table_2", label="Table 2", position=Position(1, 1), zone="BAR",
+                    surface_height_ft=3, affordances={SUPPORTS_ITEMS})
+    table_4 = Thing("table_4", label="Table 4", position=Position(3, 1), zone="BAR",
+                    surface_height_ft=3, affordances={SUPPORTS_ITEMS})
+    on_table = Thing("dagger_on", label="Dagger", pickable=True)
+    on_floor = Thing("dagger_off", label="Dagger", zone="BAR",
+                     position=Position(3, 1), pickable=True)
+    place_on_surface(on_table, table_2)
+    items = {thing.id: thing for thing in (table_2, table_4, on_table, on_floor)}
+    lexicon, adapter = latn_integration.build_context(items, {}, "BAR")
+
+    with use_lexicon(lexicon), use_spatial_policy(DriftmoorSurfacePolicy()):
+        result = LATNLayerExecutor(adapter).execute_layer3("the dagger on table 2")
+    attached = {
+        hypothesis.tokens[0].phrase.printString()
+        for hypothesis in result.hypotheses
+        if len(hypothesis.tokens) == 1
+        and hypothesis.tokens[0].isa("NP")
+        and hypothesis.tokens[0].phrase.prepositions
+    }
+    assert attached == {"<dagger_on > (on <table_2 >)"}
+    assert resolve_surface_pickup("pick up the dagger on table 2", items, (1, 1)) == (on_table, None)
+    assert resolve_surface_pickup("pick up the dagger on table 4", items, (1, 1)) == (
+        None, "There is no matching item to pick up on Table 4.",
+    )
+
+
+def test_pickup_followup_refreshes_pronoun_promise_after_pickup():
+    from engine.latn_resolver import parse_pickup_sequence, resolve_deferred_item
+    from latn.lexer.grounding_promise import GroundingPromise
+    from models.thing import Thing
+
+    backpack = Thing("backpack", label="Backpack", pickable=True)
+    cloak = Thing("cloak", label="Cloak", pickable=True)
+    lexicon, adapter = latn_integration.build_context(
+        {thing.id: thing for thing in (backpack, cloak)}, {}, "",
+    )
+    adapter.remember_item(cloak)
+    item, followup = parse_pickup_sequence(
+        "I pick up the backpack and wear it", lexicon=lexicon, adapter=adapter,
+    )
+    assert item is backpack
+    assert isinstance(followup.noun_phrase.grounding, GroundingPromise)
+    assert resolve_deferred_item(followup) is cloak
+
+    backpack.holder = "gil"
+    adapter.remember_item(backpack)
+    assert resolve_deferred_item(followup) is backpack

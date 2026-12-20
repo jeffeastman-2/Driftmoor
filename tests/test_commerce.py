@@ -246,3 +246,18 @@ def test_how_much_query_quotes_unique_authoritative_catalog_item():
     assert resolve_query(
         '"How much is the tonic?"', {}, {}, "", catalog
     ) == "Yes — Hair tonic is for sale at 1 gp."
+
+
+def test_polite_inventory_wording_orders_ale_from_the_catalog():
+    from engine.latn_integration import build_context
+    from engine.latn_resolver import resolve_self_query
+
+    ale = CatalogEntry("ale", "Driftmoor Ale", 4, 4, "mundane", 0, "tess")
+    lexicon, adapter = build_context({}, {}, "", catalog=[ale])
+    for modal in ("May", "Can", "Could"):
+        text = f"{modal} I have some ale?"
+        assert resolve_commerce(text, {}, {}, "", [ale]) == ("buy", ale)
+        assert resolve_self_query(text, lexicon=lexicon, adapter=adapter) is None
+    assert resolve_commerce("Do I have some ale?", {}, {}, "", [ale]) is None
+    assert resolve_commerce("May I have a seat?", {}, {}, "", [ale]) is None
+    assert resolve_self_query("What do I have?", lexicon=lexicon, adapter=adapter) == "possessions"

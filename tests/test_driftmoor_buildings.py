@@ -367,13 +367,23 @@ def test_broken_lantern_items_live_in_their_physical_subplaces():
     storage = configure_from_place_path(f"{base}/storage_room")
 
     assert {"ledger_book", "sealed_letter"}.isdisjoint(main.items)
-    assert set(meeting.items) == {"ledger_book", "sealed_letter"}
+    assert set(meeting.items) == {"ledger_book", "round_table", "sealed_letter"}
     assert {
         "spare_blanket", "crate_saltfish", "candle_stub_bundle"
     }.isdisjoint(main.items)
     assert set(storage.items) == {
         "spare_blanket", "crate_saltfish", "candle_stub_bundle"
     }
+
+
+def test_broken_lantern_knife_uses_a_weapon_profile_and_local_description():
+    cfg = configure_from_place_path("places/driftmoor/broken_lantern")
+    knife = cfg.items["kitchen_knife"]
+    assert knife.pickable
+    assert knife.weapon.id == knife.id
+    assert knife.weapon.damage_dice == "1d4"
+    assert "light" in knife.weapon.properties
+    assert "chopped onions and carrots" in knife.description
 
 
 @pytest.mark.parametrize(
@@ -420,3 +430,34 @@ def test_broken_lantern_meeting_room_has_a_clear_routed_approach(start):
         position = (waypoint[0], waypoint[1], real_zone)
 
     assert position[2] == "MEETING_ROOM"
+
+
+def test_weary_traveler_numbered_room_chooses_its_own_door_from_the_stairs():
+    cfg = configure_from_place_path("places/driftmoor/weary_traveler/upstairs")
+    for number in range(1, 7):
+        door = cfg.scene_geometry.landmarks[f"guest_room_{number}_door"]
+        assert _infer_movement_destination(
+            f"I go to room {number}", cfg.scene_geometry,
+            (27.5, 5, "STAIR_LANDING"),
+        ) == (door.x, door.y, "")
+
+
+def test_weary_traveler_guest_chests_are_containers_with_usable_lids():
+    from engine.manipulation import place_on_surface, resolve_drop_surface
+    from models.thing import CONTAINER, SUPPORTS_ITEMS, Thing
+
+    cfg = configure_from_place_path("places/driftmoor/weary_traveler/upstairs")
+    for room in range(1, 7):
+        iid = f"guest_room_{room}_chest"
+        assert iid not in cfg.scene_geometry.landmarks
+        chest = cfg.items[iid]
+        assert {CONTAINER, SUPPORTS_ITEMS} <= chest.affordances
+        assert chest.zone == f"GUEST_ROOM_{room}"
+        pack = Thing("backpack")
+        surface, error = resolve_drop_surface(
+            f"drop my backpack on Room {room} chest", cfg.items,
+            (chest.position.x, chest.position.y),
+        )
+        assert (surface, error) == (chest, None)
+        place_on_surface(pack, chest)
+        assert pack.position.z == chest.position.z + 1.5

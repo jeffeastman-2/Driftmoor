@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from engine.world_db import read_authored_text
 from models.thing import (
     CONSUMABLE, DRINKABLE, EDIBLE, HOLDABLE, WEARABLE, Thing,
 )
@@ -107,7 +108,7 @@ def _find_tables(text: str) -> list[tuple[int, list[str]]]:
 
 def parse_mundane_items(path: Path) -> list[Thing]:
     """Deprecated parser retained only for old external scenario documents."""
-    text = path.read_text()
+    text = read_authored_text(path)
     lines = text.split("\n")
     things: list[Thing] = []
     seen_ids: set[str] = set()
@@ -265,7 +266,7 @@ _MAGICAL_VENDOR_MAP: dict[str, tuple[str, str]] = {
 
 def parse_magical_items(path: Path) -> list[Thing]:
     """Deprecated parser retained only for old external scenario documents."""
-    text = path.read_text()
+    text = read_authored_text(path)
     lines = text.split("\n")
     things: list[Thing] = []
     seen_ids: set[str] = set()
@@ -416,7 +417,7 @@ def _extract_section(block: str, section_name: str) -> str:
 
 def parse_obelisk_shards(path: Path) -> list[Thing]:
     """Parse obelisk_shards.md — extract the 'Known Shard Locations' table."""
-    text = path.read_text()
+    text = read_authored_text(path)
     things: list[Thing] = []
     seen_ids: set[str] = set()
 
@@ -487,7 +488,7 @@ def parse_obelisk_shards(path: Path) -> list[Thing]:
 
 def parse_shadowbeast_parts(path: Path) -> list[Thing]:
     """Parse shadowbeast_parts.md — extract the 4 harvestable part types."""
-    text = path.read_text()
+    text = read_authored_text(path)
     lines = text.split("\n")
     things: list[Thing] = []
     seen_ids: set[str] = set()

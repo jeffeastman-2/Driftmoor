@@ -52,17 +52,22 @@ maturities; [`specs/`](specs/) marks each file format and subsystem as
 **Prerequisites**
 
 - Python 3.12+
-- The **LATN** parser, checked out beside this repo (see below).
+- The **[LATN parser](https://github.com/jeffeastman-2/layered-atn)**,
+  checked out beside this repo (see below).
 - A model backend: a local [Ollama](https://ollama.com) (scenes default to
   `gemma4:26b`) **or** cloud API keys (Anthropic / OpenAI / Google).
 
 **Install**
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
+git clone https://github.com/jeffeastman-2/Driftmoor.git
+cd Driftmoor
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
-# LATN lives in the sibling layered-atn repo (editable path dependency):
-pip install -r requirements-dev.txt          # installs -e ../LATN/layered-atn
+# Install the parser beside Driftmoor using the directory expected below:
+git clone https://github.com/jeffeastman-2/layered-atn.git ../LATN
+pip install -r requirements-dev.txt          # installs -e ../LATN
 # ...or, if your checkout is elsewhere:
 #   pip install -e /absolute/path/to/layered-atn
 ```
@@ -74,6 +79,19 @@ cp .env.example .env.local && source .env.local
 # OLLAMA_HOST, LLM_FORCE_OLLAMA_MODEL (force everything offline),
 # ANTHROPIC_API_KEY / OPENAI_API_KEY / GOOGLE_API_KEY, etc.
 ```
+
+**Prepare the local model**
+
+With Ollama installed and running, download the model selected by the town scene:
+
+```bash
+ollama pull gemma4:26b
+```
+
+The default model is large; choose a model your machine can run and update the
+`model` field in `scenes/driftmoor.md` if needed. Cloud configuration is described
+in [LLM configuration](#llm-configuration). Model downloads require network
+access, and cloud providers may charge for use.
 
 **Play in the browser**
 
@@ -251,7 +269,18 @@ input box. **Telegram** (`engine/telegram_transport.py`) is also supported.
 
 Each turn checkpoints to `runtime/state/<session>/` (JSON + a regenerated
 `<scene>_map.html`). Runs can be **resumed** (`--resume`) and **spectated** live.
-`runtime/` is gitignored. Session transcripts are the primary record of play.
+Each fresh run rebuilds `runtime/worlds/<world-id>/world.sqlite3` from authored
+Markdown in `scenario/` and `scenes/`. Resumed runs open the existing database.
+Current item and character state is stored there so it survives leaving and
+re-entering a place. Set
+`DRIFTMOOR_WORLD_ID` to select a campaign database, or `DRIFTMOOR_WORLD_DB` to
+provide an explicit database path. Turn JSON checkpoints remain separate and
+unchanged in this phase. `runtime/` is gitignored. Session transcripts are the
+primary record of play. See [the world database schema reference](docs/world-database-schema.md)
+for current table and index roles. The initial shared character import is
+described in [the character ontology schema](docs/character-ontology-schema.md).
+The nested zone and 3D-capable geography schema is described in
+[the place ontology schema](docs/place-ontology-schema.md).
 
 ---
 
@@ -309,7 +338,7 @@ Driftmoor/
 ├── specs/                 # format + subsystem specifications (see specs/README.md)
 ├── docs/                  # design plans (LATN integration, economy, ...)
 ├── tests/                 # ~1,400 pytest tests
-└── runtime/               # gitignored: checkpoints, maps, logs, unknown_words.json
+└── runtime/               # gitignored: world DBs, checkpoints, maps, logs
 ```
 
 ---
@@ -347,8 +376,8 @@ MPLCONFIGDIR=/tmp/driftmoor-mpl .venv/bin/pytest -q  # release gate
 .venv/bin/pytest tests/test_session.py                # one module
 ```
 
-The suite runs with `pytest-randomly`; combat is deterministic under a fixed seed
-because all rolls flow through `engine/game_rng.py`.
+Combat is deterministic under a fixed seed because all rolls flow through
+`engine/game_rng.py`.
 
 ---
 
@@ -368,22 +397,25 @@ factored into a host-neutral core that Driftmoor and the CAD host share.
 
 ---
 
+## Freight Quarter ecology experiment
+
+The Level 2 encounter in `scenes/echoing_caverns_level2.md` uses residents,
+prey and functional silk items from the shared place files. Web bounds in
+`WEBS.md` are floor-relative. Intact connected patches transmit contact
+and affect movement. The map renderer can display the web sheets.
+
+To launch the scripted viewer from the sibling `driftmoor-spider-ai`
+checkout, point `DRIFTMOOR_ROOT` at this integration worktree and use a
+fresh output directory.
+
+```sh
+export DRIFTMOOR_ROOT="$(cd ../Driftmoor-spider-integration && pwd)"
+python3 -m experiments.watch_level2 --output /tmp/driftmoor-level2-watch-1 --port 8081
+```
+
+Open http://localhost:8081 and press Run. See the spider project's
+`experiments/LEVEL2_ECOLOGY.md` for additional options.
+
 ## License
 
-TBD.
-
-### Freight Quarter ecology experiment
-
-`scenes/echoing_caverns_level2.md` now loads Level-2 residents, small prey and
-functional silk items from the shared place files. `engine.webs` implements
-contact transmission through intact connected patches and movement costs;
-WEBS.md beside GEOMETRY.md defines their floor-relative volumes. The native
-map renderer draws web sheets. Draft narrative challenges remain prose, not
-executable gate or hazard mechanisms. The tethered lizards use home radii.
-
-The sibling `driftmoor-spider-ai` project owns the offline ecology runner and
-live controls. From that project, run `python3 -m experiments.watch_level2
---output /tmp/driftmoor-level2-watch-1 --port 8081` (one line), then open
-http://localhost:8081. It starts paused and labels decisions as scripted.
-The shared game additions are on the experimental branch; original main is
-not modified. See the sibling's `experiments/LEVEL2_ECOLOGY.md` for scope.
+Licensed under the [Apache License, Version 2.0](LICENSE).

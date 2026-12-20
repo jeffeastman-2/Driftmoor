@@ -153,6 +153,8 @@ def _resolve_object(vp, adapter, verb=None) -> Tuple[Optional[Item], bool]:
     np = getattr(vp, "noun_phrase", None)
     if np is None:
         return None, False
+    if (getattr(np, "pronoun", None) or "").casefold() == "it":
+        return resolve_deferred_item(vp), False
     items = _entities_of_kind(adapter.resolve_noun_phrase(np), "item")
     items = _prefer_affordance(items, verb)
     winner = _unique_winner(items)
@@ -273,17 +275,8 @@ def resolve_actions(intent_text: str, *, lexicon, adapter) -> List[ResolvedActio
     # "to"-PP on the subject and one with it on the predicate — so we dedup on
     # (verb, object) and PREFER the variant that grounded a recipient.
     #
-    # TODO(pronoun-anaphora): cross-clause pronouns — "pick up the mace AND
-    # give IT to Amara". "it" is grounded eagerly at L2 against parse-time
-    # recency, which can't see an antecedent created/referenced by an earlier
-    # clause of the same sentence. This is a LATN-CORE problem, not ours:
-    # native Engraf has it too ("create a box and move it to [1,2,3]" yields
-    # 0 VPs — "it" doesn't ground, so the move VP fails policy and the parse
-    # is dropped). Agreed model: a pronoun is ALWAYS a deferred *grounding
-    # promise*, forced by the executor against the recency at force-time
-    # (seeded with scene/turn referents, extended per clause). Root fix lives
-    # in Engraf (resolve_pronoun / L2). Until then a pronoun object yields
-    # item=None.
+    # This API resolves against one snapshot. Sequential execution keeps the
+    # parsed phrases and refreshes their grounding after earlier actions run.
     merged: "dict[tuple, ResolvedAction]" = {}
     for sp in (getattr(result, "sentence_phrases", None) or []):
         for vp in _predicate_vps(sp):
@@ -372,7 +365,7 @@ def resolve_movement_target(intent_text: str, *, lexicon, adapter) -> Optional[I
     return None
 
 
-def _parse_literal_destination_vps(intent_text: str, *, lexicon, adapter):
+def _parse_predicate_vps(intent_text: str, *, lexicon, adapter):
     """Every predicate VP of every parse of ``intent_text``, LATN-grounded."""
     from engine.latn import (
         LATNLayerExecutor, use_lexicon, use_vp_policy, PermissiveVPPolicy,
@@ -384,6 +377,184 @@ def _parse_literal_destination_vps(intent_text: str, *, lexicon, adapter):
         result = executor.execute_layer5(intent_text or "")
     for sp in (getattr(result, "sentence_phrases", None) or []):
         yield from _predicate_vps(sp)
+
+
+def parse_pickup_sequence(intent_text, *, lexicon, adapter):
+    """Return a pickup item and the parsed VP that follows it."""
+    from engine.latn import (
+        LATNLayerExecutor, PermissiveSPPolicy, PermissiveVPPolicy,
+        use_lexicon, use_sp_policy, use_vp_policy,
+    )
+
+    executor = LATNLayerExecutor(adapter)
+
+    def clause_vps(words):
+        result = executor.execute_layer5(" ".join(words))
+        for hypothesis in result.hypotheses:
+            substantive = [token for token in hypothesis.tokens if not token.isa("punct")]
+            if len(substantive) == 1 and substantive[0].isa("SP"):
+                sentence = substantive[0].phrase
+                subject = sentence.subject
+                if subject is not None and (
+                    (getattr(subject, "pronoun", None) or "").casefold() != "i"
+                    or subject.prepositions
+                ):
+                    continue
+                vps = _predicate_vps(sentence)
+                if len(vps) == 1 and not vps[0].vector.isa("neg"):
+                    yield vps[0]
+
+    with use_lexicon(lexicon), use_vp_policy(PermissiveVPPolicy()), \
+            use_sp_policy(PermissiveSPPolicy()):
+        atoms = executor.execute_layer1(intent_text)
+        if not atoms.hypotheses:
+            return None
+        tokens = atoms.hypotheses[0].tokens
+        if tokens and tokens[-1].word in {".", "!", "?"}:
+            tokens = tokens[:-1]
+        words = [token.word.casefold() for token in tokens]
+        for index, token in enumerate(tokens):
+            if not (token.isa("comma") or token.isa("and") or words[index] == "then"):
+                continue
+            start = index + 1
+            while start < len(tokens) and (tokens[start].isa("and") or words[start] == "then"):
+                start += 1
+            followup = words[start:]
+            if any(token.isa("neg") for token in tokens[start:]):
+                continue
+
+            # LATN recognizes the lexicon's contiguous "put on". Normalize
+            # its split-particle form using the same lexical verb entry.
+            offset = 1 if followup[:1] == ["i"] else 0
+            tail = followup[offset:]
+            if len(tail) >= 3 and tail[1] == "it" and tokens[start + offset + 2].isa("prep"):
+                compound = lexicon.get(f"{tail[0]} {tail[2]}")
+                if _vec_isa(compound, "verb"):
+                    followup = followup[:offset] + [tail[0], tail[2], tail[1], *tail[3:]]
+
+            following_vp = next(
+                (vp for vp in clause_vps(followup)
+                 if _vp_isa(vp, "wear", "give", "drop", "drink")
+                 and getattr(vp.noun_phrase, "pronoun", None) == "it"),
+                None,
+            )
+            if following_vp is None:
+                continue
+            for vp in clause_vps(words[:index]):
+                if (_vp_isa(vp, "take") and vp.noun_phrase is not None
+                        and not vp.prepositions and not vp.noun_phrase.prepositions):
+                    item, _ = _resolve_object(vp, adapter, "take")
+                    if item is not None and item.pickable:
+                        return item, following_vp
+    return None
+
+
+def resolve_followup_destination(vp, adapter, actor_pos):
+    """Resolve the parsed surface PP and check placement reach at execution."""
+    from engine.latn_adapter import _np_text
+    from engine.manipulation import item_in_reach, surface_names
+    from models.thing import CONSUMED, SUPPORTS_ITEMS
+
+    prepositions = (*vp.prepositions, *vp.noun_phrase.prepositions)
+    for pp in prepositions:
+        if pp.preposition not in {"on", "onto", "on top of"}:
+            continue
+        name = _np_text(pp.noun_phrase).strip().casefold().replace("_", " ")
+        if name in {"floor", "ground"}:
+            return None, None
+        surfaces = [
+            (score, entity) for score, entity in _entities_of_kind(
+                adapter.resolve_noun_phrase(pp.noun_phrase), "item"
+            )
+            if SUPPORTS_ITEMS in entity.item.affordances and entity.item.position is not None
+            and not entity.item.holder and entity.item.carry.location != CONSUMED
+            and name in surface_names(entity.item)
+        ]
+        winner = _unique_winner(surfaces)
+        if winner is None:
+            return None, "The destination surface is unclear or unavailable."
+        if not item_in_reach(winner.item, actor_pos):
+            return None, f"{winner.item.label or winner.item.id} is out of reach."
+        return winner.item, None
+    return (None, "The drop destination is unsupported.") if prepositions else (None, None)
+
+
+def resolve_deferred_item(vp):
+    """Force the parsed object's grounding against the current scene."""
+    from engine.latn import force_grounding
+
+    grounding = force_grounding(vp.noun_phrase, refresh=True)
+    objects = grounding.get("scene_objects", ()) if grounding is not None else ()
+    if len(objects) == 1 and getattr(objects[0], "kind", None) == "item":
+        return objects[0].item
+    return None
+
+
+def resolve_pickup_on_surface(intent_text, surface, *, lexicon, adapter):
+    """Read the pickup object from an NP with a grounded surface modifier."""
+    from engine.latn import use_spatial_policy
+    from engine.latn_adapter import DriftmoorSurfacePolicy
+    from engine.manipulation import is_on_surface
+
+    candidates = {}
+    with use_spatial_policy(DriftmoorSurfacePolicy()):
+        for vp in _parse_predicate_vps(intent_text, lexicon=lexicon, adapter=adapter):
+            np = vp.noun_phrase
+            if not _vp_isa(vp, "take") or np is None:
+                continue
+            for pp in getattr(np, "prepositions", ()) or ():
+                if not pp.vector.isa("surface_on"):
+                    continue
+                targets = (pp.noun_phrase.grounding or {}).get("scene_objects", ())
+                if not any(getattr(target, "item", None) is surface for target in targets):
+                    continue
+                grounded = (np.grounding or {}).get("scene_objects", ())
+                grounded_ids = {obj.entity_id for obj in grounded}
+                for score, entity in _entities_of_kind(adapter.resolve_noun_phrase(np), "item"):
+                    item = entity.item
+                    if entity.entity_id in grounded_ids and item.pickable and is_on_surface(item, surface):
+                        candidates[item.id] = (score, entity)
+
+    winner = _unique_winner(list(candidates.values()))
+    return winner.item if winner is not None else None
+
+
+def split_surface_pickup_then_move(intent_text, *, lexicon, adapter):
+    """Find a take–move sequence using LATN conjunctions and clause parses."""
+    from engine.latn import LATNLayerExecutor, use_lexicon
+
+    with use_lexicon(lexicon):
+        atoms = LATNLayerExecutor(adapter).execute_layer1(intent_text)
+    if not atoms.hypotheses:
+        return intent_text, None
+
+    tokens = atoms.hypotheses[0].tokens
+    for index, token in enumerate(tokens):
+        word = token.word.casefold()
+        if not (word == "then" or (word == "and" and token.isa("conj"))):
+            continue
+        remainder = tokens[index + 1:]
+        if remainder and remainder[0].word.casefold() == "then":
+            remainder = remainder[1:]
+        if not any(_vec_isa(tok, *_MOVEMENT_VERBS) for tok in remainder):
+            continue
+        pickup = " ".join(tok.word for tok in tokens[:index])
+        movement = " ".join(tok.word for tok in remainder)
+        if not any(
+            _vp_isa(vp, "take") and any(
+                (pp.preposition or "").casefold() in {"on", "onto", "from"}
+                for phrase in (vp, vp.noun_phrase)
+                for pp in (getattr(phrase, "prepositions", None) or ())
+            )
+            for vp in _parse_predicate_vps(pickup, lexicon=lexicon, adapter=adapter)
+        ):
+            continue
+        if any(
+            _vp_isa(vp, *_MOVEMENT_VERBS)
+            for vp in _parse_predicate_vps(movement, lexicon=lexicon, adapter=adapter)
+        ):
+            return pickup, movement
+    return intent_text, None
 
 
 def _destination_vectors(vp) -> Optional[List[Tuple[float, float, float]]]:
@@ -403,6 +574,30 @@ def _destination_vectors(vp) -> Optional[List[Tuple[float, float, float]]]:
     return list(vectors) if vectors else None
 
 
+def is_plain_coordinate_move(intent_text: str) -> bool:
+    """Recognize a standalone first-person move with only literal waypoints."""
+    from engine.latn import LATNLayerExecutor, use_lexicon
+
+    with use_lexicon(_default_action_lexicon()):
+        result = LATNLayerExecutor(None).execute_layer1(intent_text)
+    if not result.hypotheses:
+        return False
+    tokens = result.hypotheses[0].tokens
+    if tokens and tokens[-1].word in {".", "!"}:
+        tokens = tokens[:-1]
+    if tokens and tokens[0].isa("first_person") and tokens[0].isa("singular"):
+        tokens = tokens[1:]
+    if not tokens or not _vec_isa(tokens[0], *_MOVEMENT_VERBS):
+        return False
+    tokens = tokens[1:]
+    if tokens and tokens[0].word.casefold() == "to" and tokens[0].isa("prep"):
+        tokens = tokens[1:]
+    return bool(tokens) and len(tokens) % 2 == 1 and all(
+        token.isa("literal" if index % 2 == 0 else "comma")
+        for index, token in enumerate(tokens)
+    )
+
+
 def resolve_movement_waypoints(
     intent_text: str, *, lexicon, adapter
 ) -> Optional[List[Tuple[float, float, float]]]:
@@ -417,7 +612,7 @@ def resolve_movement_waypoints(
     destinations (no fixed verb) use :func:`resolve_literal_destination`
     instead.
     """
-    for vp in _parse_literal_destination_vps(intent_text, lexicon=lexicon, adapter=adapter):
+    for vp in _parse_predicate_vps(intent_text, lexicon=lexicon, adapter=adapter):
         if not _vp_isa(vp, *_MOVEMENT_VERBS):
             continue
         vectors = _destination_vectors(vp)
@@ -436,14 +631,14 @@ def resolve_literal_destination(
     ``_MOVEMENT_VERBS`` is for ordinary movement. Only the first point of a
     comma-joined run is used — teleport lands on one point, not a route.
     """
-    for vp in _parse_literal_destination_vps(intent_text, lexicon=lexicon, adapter=adapter):
+    for vp in _parse_predicate_vps(intent_text, lexicon=lexicon, adapter=adapter):
         vectors = _destination_vectors(vp)
         if vectors:
             return vectors[0]
     return None
 
 
-def resolve_venue_action(intent_text: str, *, lexicon, adapter):
+def resolve_venue_action(intent_text: str, *, lexicon, adapter, standalone=False):
     """Detect a venue-crossing intent and ground its target.
 
     Returns ``("enter", venue_entity_or_None)`` when a predicate verb ``isa
@@ -458,13 +653,29 @@ def resolve_venue_action(intent_text: str, *, lexicon, adapter):
         use_sp_policy, PermissiveSPPolicy,
     )
     executor = LATNLayerExecutor(adapter)
+    text = (intent_text or "").strip()
+    if standalone and text.endswith((".", "!")):
+        text = text[:-1]
     with use_lexicon(lexicon), use_vp_policy(PermissiveVPPolicy()), \
             use_sp_policy(PermissiveSPPolicy()):
-        result = executor.execute_layer5(intent_text or "")
-    for sp in (getattr(result, "sentence_phrases", None) or []):
+        result = executor.execute_layer5(text)
+    sentences = result.sentence_phrases
+    if standalone:
+        sentences = [
+            hypothesis.tokens[0].phrase for hypothesis in result.hypotheses
+            if len(hypothesis.tokens) == 1 and hypothesis.tokens[0].isa("SP")
+        ]
+    for sp in sentences:
+        if standalone and (
+            len(_predicate_vps(sp)) != 1
+            or (sp.subject is not None and (
+                not sp.subject.vector.isa("first_person") or sp.subject.prepositions
+            ))
+        ):
+            continue
         for vp in _predicate_vps(sp):
             vec = getattr(vp, "vector", None)
-            if vec is None:
+            if vec is None or (standalone and vec.isa("neg")):
                 continue
             if vec.isa("leave"):
                 return ("leave", None)
@@ -535,6 +746,17 @@ def resolve_venue_plan(intent_text: str, *, lexicon, adapter):
     return max(plans, key=len, default=[])
 
 
+def _is_polite_have_request(question) -> bool:
+    """Recognize an inverted first-person modal with a possession predicate."""
+    return bool(
+        question.is_yesno
+        and not question.wh_word
+        and (getattr(question.auxiliary, "verb", "") or "").lower() in {"may", "can", "could"}
+        and (getattr(question.subject, "pronoun", "") or "").lower() == "i"
+        and (getattr(question.predicate, "verb", "") or "").lower() == "have"
+    )
+
+
 def resolve_commerce_action(intent_text: str, *, lexicon, adapter):
     """Detect a buy/sell intent and ground its object.
 
@@ -551,6 +773,12 @@ def resolve_commerce_action(intent_text: str, *, lexicon, adapter):
     with use_lexicon(lexicon), use_vp_policy(PermissiveVPPolicy()), \
             use_sp_policy(PermissiveSPPolicy()):
         result = executor.execute_layer5(intent_text or "")
+    for question in (getattr(result, "question_phrases", None) or []):
+        if not _is_polite_have_request(question) or not getattr(question.focus, "noun", None):
+            continue
+        goods = _entities_of_kind(adapter.resolve_noun_phrase(question.focus), "catalog")
+        if goods:
+            return "buy", _unique_winner(goods)
     for sp in (getattr(result, "sentence_phrases", None) or []):
         for vp in _predicate_vps(sp):
             vec = getattr(vp, "vector", None)
@@ -624,6 +852,7 @@ class ResolvedWorldQuery:
 
     kind: str
     focus_entity: object = None
+    surface_entity: object = None
 
 
 def resolve_query_action(intent_text: str, *, lexicon, adapter):
@@ -744,6 +973,45 @@ def resolve_state_query(intent_text: str, *, lexicon, adapter) -> Optional[Resol
     return None
 
 
+def _resolve_surface_existence(questions, adapter):
+    """Resolve an existential SQ that retains its surface PP."""
+    from engine.latn_adapter import _np_text
+    from engine.manipulation import is_on_surface, surface_names
+
+    understood = False
+    for question in questions:
+        focus = question.focus
+        if not question.is_yesno or focus is None or not getattr(focus, "noun", None):
+            continue
+        relations = [
+            getattr(pp, "phrase", None) or pp
+            for pp in (*question.prepositional_phrases, *focus.prepositions)
+        ]
+        if len(relations) != 1 or not relations[0].vector.isa("surface_on"):
+            continue
+        surface_np = relations[0].noun_phrase
+        if surface_np is None or not getattr(surface_np, "noun", None):
+            continue
+        understood = True
+        surface_name = _np_text(surface_np).casefold().replace("_", " ")
+        focus_words = set(_np_text(focus).casefold().replace("_", " ").split())
+        items = [
+            entity for _, entity in _entities_of_kind(adapter.resolve_noun_phrase(focus), "item")
+            if focus_words <= set(entity.name.casefold().replace("_", " ").split())
+        ]
+        surfaces = [
+            entity for _, entity in _entities_of_kind(adapter.resolve_noun_phrase(surface_np), "item")
+            if surface_name in surface_names(entity.item)
+        ]
+        for entity in items:
+            for surface in surfaces:
+                if is_on_surface(entity.item, surface.item):
+                    return ResolvedWorldQuery("surface_existence", entity, surface)
+    if understood:
+        return ResolvedWorldQuery("surface_existence")
+    return None
+
+
 def resolve_world_query(intent_text: str, *, lexicon, adapter) -> Optional[ResolvedWorldQuery]:
     """Resolve perception, geography, and existence without surface patterns."""
     from engine.latn import (
@@ -759,6 +1027,13 @@ def resolve_world_query(intent_text: str, *, lexicon, adapter) -> Optional[Resol
     questions = getattr(layer5, "question_phrases", None) or []
     if not questions:
         return None
+
+    if any(_isa(token, "expletive") for token in tokens):
+        surface_query = _resolve_surface_existence(questions, adapter)
+        if surface_query is not None:
+            return surface_query
+        if any(_isa(token, "surface_on") for token in tokens):
+            return None
 
     q = questions[0]
     grounded = list(adapter.resolve_noun_phrase(q.focus) or []) if q.focus is not None else []
@@ -807,7 +1082,9 @@ def resolve_self_query(intent_text: str, *, lexicon, adapter) -> Optional[str]:
     # "Can I get a shave?" has possession-like GET semantics, but when its SQ
     # focus grounds to a catalog entity it is a commerce query, not a request
     # to enumerate the actor's current inventory.
-    question = (getattr(result, "question_phrases", None) or [None])[0]
+    question = result.question_phrases[0]
+    if _is_polite_have_request(question):
+        return None
     focus = getattr(question, "focus", None)
     grounded_focus = adapter.resolve_noun_phrase(focus) if focus is not None else []
     if (_entities_of_kind(grounded_focus, "catalog")

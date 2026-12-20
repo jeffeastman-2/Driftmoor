@@ -163,7 +163,7 @@ def test_containing_zone_matches_geometry():
     # adjacent zone under the engine's edge tolerance, which is exactly why
     # zone reveal uses the snapshot's authoritative zone string).
     assert _containing_zone(137.5, 292.5, g["zones"]) == "Entry Chamber"
-    assert _containing_zone(137.5, 243.5, g["zones"]) == "First Passage"
+    assert _containing_zone(154.0, 244.5, g["zones"]) == "First Passage"
 
 
 def test_render_turn_slider_fog_and_slider(tmp_path):
@@ -357,11 +357,12 @@ def test_barbershop_floor_and_fixtures_are_independently_editable(tmp_path):
     assert "class='zone-floor-art'" in rendered
     assert rendered.count("class='visual-overlay'") == 9
     for target in (
-        "barber_chair_3.25", "barber_chair_6.5", "mirror", "tonic_shelf",
+        "barber_chair_1", "barber_chair_2", "mirror", "tonic_shelf",
         "potbelly_stove", "washstand", "striped_pole", "central_rug",
     ):
         assert f"data-target='{target}'" in rendered
-        start = rendered.index(f"data-landmark='{target}'")
+        kind = "item" if target.startswith("barber_chair") else "landmark"
+        start = rendered.index(f"data-{kind}='{target}'")
         assert "fill='transparent'" in rendered[start:start + 350]
 
 
@@ -594,6 +595,7 @@ def test_shift_scroll_scales_item_icons_with_character_icons():
 
     assert "querySelectorAll('.item-icon')" in _PANZOOM_JS
     assert "bf*iconScale" in _PANZOOM_JS
+    assert "ii.length||id.length||ti.length" in _PANZOOM_JS
 
 
 def test_layout_rotation_buttons_match_their_visible_direction(tmp_path):
@@ -716,6 +718,31 @@ def test_building_zone_tooltip_title_cases_type(tmp_path):
     assert _zone_tooltip(
         "COOPER", "places/driftmoor/coopers_shed", tmp_path
     ) == "Cooper: The Cooper's Shed"
+
+
+def test_map_markers_use_tooltips_without_duplicate_text_labels(tmp_path, monkeypatch):
+    from engine import map_renderer
+
+    source = Path("scenario/places/driftmoor/rusty_razor/GEOMETRY.md")
+    load_map_geometry = map_renderer.load_map_geometry
+
+    def load_with_fixture(path):
+        geometry = load_map_geometry(path)
+        geometry["landmarks"]["unillustrated_fixture"] = (3, 6)
+        return geometry
+
+    monkeypatch.setattr(map_renderer, "load_map_geometry", load_with_fixture)
+    out = tmp_path / "rusty_razor.html"
+    map_renderer.render_turn_slider_html(source, out, snapshot_dir=tmp_path)
+    rendered = out.read_text(encoding="utf-8")
+
+    assert "<title>Barber Chair 1" in rendered
+    assert "<title>Central Rug" in rendered
+    assert ">Barber Chair 1</text>" not in rendered
+    assert ">Central Rug</text>" not in rendered
+    assert ">Front Door</text>" not in rendered
+    assert ">Unillustrated Fixture</text>" in rendered
+    assert "show_label" not in source.read_text(encoding="utf-8")
 
 
 def test_map_double_click_emits_integer_coordinates():

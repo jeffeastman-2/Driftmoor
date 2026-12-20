@@ -19,7 +19,7 @@
 | kitchen_stove_visual | ../floor_assets/stove.svg | kitchen_stove | 40.539 | 32.414 | 3 | 3 | 0 | fixture |
 | stair_visual | ../floor_assets/stairs.svg | stair_foot | 23.399 | 28.291 | 3.24 | 6.48 | 0 | fixture |
 | broken_lantern_visual | floor/assets/broken_lantern.svg | broken_lantern_sign | 20 | -1.5 | 2.5 | 2.5 | 0 | exterior |
-| bar_stool_visual | floor/assets/stool.svg | bar_stool | 32.087 | 10.724 | 2.2 | 2.2 | 0 | item |
+| bar_stool_visual | floor/assets/stool.svg | bar_stool_1 | 32.087 | 10.724 | 2.2 | 2.2 | 0 | item |
 | service_bell_visual | floor/assets/bell.svg | service_bell | 34.526 | 8.17 | 1.2 | 1.2 | 0 | item |
 | room_key_ring_visual | floor/assets/keys.svg | room_key_ring | 42.037 | 10.103 | 1.4 | 1.4 | 0 | item |
 | ale_tankards_visual | floor/assets/tankards.svg | ale_tankards | 35.451 | 2.64 | 2 | 1.4 | -90 | item |

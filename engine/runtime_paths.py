@@ -146,13 +146,16 @@ def _write_manifest(session_dir: Path) -> None:
 
 
 def find_latest_session_id() -> str | None:
-    """Return the most recent session id under the state root, or None."""
+    """Return the latest CLI session with turns in the selected world DB."""
+    from engine.world_db import open_resume_world_database
+
     root = get_state_root()
-    candidates = [p for p in root.iterdir() if p.is_dir()]
-    if not candidates:
-        return None
-    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return candidates[0].name
+    directories = open_resume_world_database().checkpoint_directories()
+    return next(
+        (path.parent.name for path in directories
+         if path.parent.parent == root and not path.parent.name.endswith("__web__")),
+        None,
+    )
 
 
 def print_startup_banner() -> None:
