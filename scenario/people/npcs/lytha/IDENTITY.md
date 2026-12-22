@@ -6,6 +6,12 @@
 - **Pronouns:** she/her
 - **Location:** The Bitter Remedy, near Greywater River
 
+## Physical Dimensions
+- **width_ft:** 1.7
+- **depth_ft:** 0.9
+- **height_ft:** 5.95
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

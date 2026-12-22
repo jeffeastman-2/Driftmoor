@@ -5,6 +5,12 @@
 - **Race:** Half-Dragon (Bronze), Male, age 39
 - **Location:** The Gilded Trinket, Driftmoor
 
+## Physical Dimensions
+- **width_ft:** 2.1
+- **depth_ft:** 1.1
+- **height_ft:** 6.5
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 18
 - **AC:** 13

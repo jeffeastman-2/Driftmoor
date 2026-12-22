@@ -6,6 +6,12 @@
 - **Pronouns:** she/her
 - **Location:** The Broken Lantern, village center
 
+## Physical Dimensions
+- **width_ft:** 1.95
+- **depth_ft:** 1.1
+- **height_ft:** 5.6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 14
 - **AC:** 10

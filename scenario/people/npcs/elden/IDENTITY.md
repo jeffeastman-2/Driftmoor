@@ -5,6 +5,12 @@
 - **Race:** Human, Male, age 62
 - **Location:** The Beacon, small rise overlooking village
 
+## Physical Dimensions
+- **width_ft:** 1.65
+- **depth_ft:** 0.9
+- **height_ft:** 5.6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 8
 - **AC:** 10

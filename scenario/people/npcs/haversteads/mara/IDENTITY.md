@@ -7,6 +7,12 @@
 - **Location:** Old Mill on the Greywater River
 - **Age:** 42
 
+## Physical Dimensions
+- **width_ft:** 1.75
+- **depth_ft:** 1
+- **height_ft:** 5.5
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Kind-faced, with auburn hair tied in a scarf and flour on her apron. She moves
 warmly and efficiently through the mill and yard. Faint scars remain from the

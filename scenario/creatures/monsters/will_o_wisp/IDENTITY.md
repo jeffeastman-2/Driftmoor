@@ -5,6 +5,12 @@ Will-o'-Wisp. CR 2.
 - Shock: +4, 2d8 lightning.
 - Consume Life exists but is withheld in introductory encounters.
 
+## Physical Dimensions
+- **width_ft:** 0.75
+- **depth_ft:** 0.75
+- **height_ft:** 0.75
+- **dimension_source:** estimated luminous core
+
 ## Combat Statistics
 - **HP:** 22
 - **AC:** 19

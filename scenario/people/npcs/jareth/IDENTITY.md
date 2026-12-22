@@ -8,6 +8,12 @@
 - **Location:** Broken Lantern, Driftmoor
 - **Stat Block:** scenario/creatures/npc_archetypes/cultist/CREATURE.md
 
+## Physical Dimensions
+- **width_ft:** 1.95
+- **depth_ft:** 1.05
+- **height_ft:** 5.8
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 A rough-looking man in travel-stained dark wool, lean from poor sleep and
 years of looking over his shoulder. An old ritual scar crosses one palm. He

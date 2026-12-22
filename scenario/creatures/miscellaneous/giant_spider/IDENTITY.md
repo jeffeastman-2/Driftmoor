@@ -7,6 +7,12 @@ Giant Spider.
 - Web (Recharge 5-6): ranged +5 to hit, 30/60ft, target restrained. Restrained creature can make DC 12 STR check (action) to burst free. 
 - Webbing AC 10, HP 5, vulnerable to fire. Ambush predator: drops from ceiling on first creature to enter. Retreats to upper webs if outmatched.
 
+## Physical Dimensions
+- **width_ft:** 4
+- **depth_ft:** 4
+- **height_ft:** 2
+- **dimension_source:** Driftmoor giant spider, including leg span
+
 ## Combat Statistics
 - **hp:** 26
 - **ac:** 14

@@ -5,6 +5,12 @@ Animated Armor. CR 1.
 - Slam: +4, 1d6+2 bludgeoning.
 - Immune to poison and psychic damage and many disabling conditions.
 
+## Physical Dimensions
+- **width_ft:** 2.25
+- **depth_ft:** 1.25
+- **height_ft:** 6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 33
 - **AC:** 18

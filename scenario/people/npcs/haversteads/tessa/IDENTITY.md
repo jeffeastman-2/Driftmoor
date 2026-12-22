@@ -7,6 +7,12 @@
 - **Location:** Old Mill on the Greywater River
 - **Age:** 16
 
+## Physical Dimensions
+- **width_ft:** 1.6
+- **depth_ft:** 0.9
+- **height_ft:** 5.4
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Wiry and freckled, with quick hands and an infectious laugh. She usually bears
 a fresh smudge or scratch from her latest repair or expedition. A faint scar

@@ -7,6 +7,12 @@
 - **Pronouns:** she/her
 - **Location:** Driftmoor stables
 
+## Physical Dimensions
+- **width_ft:** 2.75
+- **depth_ft:** 8
+- **height_ft:** 6.5
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 A broad, well-kept bay mare with a dark mane, warm brown coat, and a narrow
 white blaze. Her posture is relaxed around Kara and quietly authoritative

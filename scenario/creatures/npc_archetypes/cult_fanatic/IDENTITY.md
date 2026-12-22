@@ -5,6 +5,12 @@ Cult Fanatic. CR 2.
 - Dagger: +4, 1d4+2 piercing.
 - Key spells: command, inflict wounds, shield of faith, hold person, spiritual weapon.
 
+## Physical Dimensions
+- **width_ft:** 1.85
+- **depth_ft:** 1
+- **height_ft:** 5.75
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 33
 - **AC:** 13

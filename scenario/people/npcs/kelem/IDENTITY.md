@@ -5,6 +5,12 @@
 - **Race:** Half-Elf, Male, age 47
 - **Location:** Dustcloak's Curios, outskirts near Mistwood Hills
 
+## Physical Dimensions
+- **width_ft:** 1.75
+- **depth_ft:** 0.9
+- **height_ft:** 5.75
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

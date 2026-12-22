@@ -7,6 +7,12 @@
 - **Location:** Old Mill on the Greywater River
 - **Age:** 20
 
+## Physical Dimensions
+- **width_ft:** 1.8
+- **depth_ft:** 0.95
+- **height_ft:** 6.1
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Lanky, with a mop of dark hair and an open, friendly face. He looks younger
 than twenty, which frustrates him. Flour marks his clothes and his hands show

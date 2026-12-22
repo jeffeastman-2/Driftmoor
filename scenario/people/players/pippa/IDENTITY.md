@@ -9,6 +9,12 @@
 - **Alignment:** Chaotic Good
 - **Pronouns:** she/her
 
+## Physical Dimensions
+- **width_ft:** 1
+- **depth_ft:** 0.65
+- **height_ft:** 2.25
+- **dimension_source:** estimated fairy body with wings folded
+
 ## Physical Description
 Pippa is small even for a fairy, all quick wings and kinetic posture, with wild dark curls full of leaves and accidental trophies. Her brown skin catches a faint shimmer that brightens when she is excited. Lavender eyes track three things at once, and her clothes look assembled from joy, weather, and impulse.
 

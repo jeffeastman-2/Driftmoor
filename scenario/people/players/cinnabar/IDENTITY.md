@@ -9,6 +9,12 @@
 - **Alignment:** Chaotic Good
 - **Pronouns:** she/her
 
+## Physical Dimensions
+- **width_ft:** 1.55
+- **depth_ft:** 0.85
+- **height_ft:** 5.15
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Cinnabar is slight and quick, with copper-red hair cut unevenly short, freckled olive skin, and moss-green eyes that miss very little. She dresses in charcoal leathers and a wine-red scarf, moving with practiced economy. A silver ring she never explains stays on her hand even in sleep.
 

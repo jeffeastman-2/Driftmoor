@@ -9,6 +9,12 @@
 - **Alignment:** Neutral Good
 - **Pronouns:** he/him
 
+## Physical Dimensions
+- **width_ft:** 2.15
+- **depth_ft:** 1.2
+- **height_ft:** 5.9
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Tobin is broad-shouldered and comfortably grounded, with brown hair gone silver at the temples and warm eyes lined by easy laughter. His traveling clothes are practical and worn clean, and his wooden holy symbol hangs at his chest with the familiarity of a second heartbeat. He carries a mace as a reluctant necessity rather than an identity.
 

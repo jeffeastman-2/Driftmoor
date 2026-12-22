@@ -8,6 +8,12 @@
 - **Background:** Soldier
 - **Alignment:** Lawful Good
 
+## Physical Dimensions
+- **width_ft:** 2.1
+- **depth_ft:** 1.25
+- **height_ft:** 4.3
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Short but commanding. Fiery red beard braided and tucked into his belt. Steel-gray eyes under a thick brow. Scarred hands. Battered but meticulously maintained steel and iron plate armor. Silver clan rune on shoulder pauldron. Carries himself like a man who has stood in shield walls.
 

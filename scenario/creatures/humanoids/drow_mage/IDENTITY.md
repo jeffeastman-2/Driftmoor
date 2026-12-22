@@ -6,6 +6,12 @@ Drow Mage. CR 7.
 - Web Bolt: +6, 2d6 force and reduces speed by 10 feet.
 - Key spells: shield, misty step, web, counterspell, lightning bolt, greater invisibility, cloudkill.
 
+## Physical Dimensions
+- **width_ft:** 1.6
+- **depth_ft:** 0.9
+- **height_ft:** 5.25
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 45
 - **AC:** 12 (15 with mage armor)

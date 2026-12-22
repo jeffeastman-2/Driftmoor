@@ -6,6 +6,12 @@
 - **Pronouns:** she/her
 - **Location:** The Beacon, small rise above village
 
+## Physical Dimensions
+- **width_ft:** 1.85
+- **depth_ft:** 1.15
+- **height_ft:** 5.1
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 6
 - **AC:** 10

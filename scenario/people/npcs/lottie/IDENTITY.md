@@ -6,6 +6,12 @@
 - **Pronouns:** she/her
 - **Location:** The Bakery, on the main street off the square
 
+## Physical Dimensions
+- **width_ft:** 1.6
+- **depth_ft:** 0.9
+- **height_ft:** 5.35
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 7
 - **AC:** 10

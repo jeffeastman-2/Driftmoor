@@ -5,6 +5,12 @@ Scarecrow. CR 1.
 - Claw: +3, 2d4+1 slashing; DC 11 WIS or briefly frightened.
 - Terrifying Glare: DC 11 WIS; briefly frightened and paralyzed on failure.
 
+## Physical Dimensions
+- **width_ft:** 4
+- **depth_ft:** 1
+- **height_ft:** 6
+- **dimension_source:** estimated frame including outstretched arms
+
 ## Combat Statistics
 - **HP:** 36
 - **AC:** 11

@@ -5,6 +5,12 @@ Horse.
 - Hooves: +5, 2d4+3 bludgeoning.
 - Domestic temperament: retreats from danger and never pursues.
 
+## Physical Dimensions
+- **width_ft:** 2.5
+- **depth_ft:** 8
+- **height_ft:** 6.5
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 13
 - **AC:** 10

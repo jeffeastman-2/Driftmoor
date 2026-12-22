@@ -5,6 +5,12 @@
 - **Race:** Human, Male, mid-50s
 - **Location:** Mayor's Hall, village square
 
+## Physical Dimensions
+- **width_ft:** 2.2
+- **depth_ft:** 1.3
+- **height_ft:** 5.7
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

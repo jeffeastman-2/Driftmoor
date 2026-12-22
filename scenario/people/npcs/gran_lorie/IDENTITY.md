@@ -6,6 +6,12 @@
 - **Pronouns:** she/her
 - **Location:** Cozy cottage with herb garden and painted door
 
+## Physical Dimensions
+- **width_ft:** 1.65
+- **depth_ft:** 1
+- **height_ft:** 5.15
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

@@ -9,6 +9,12 @@
 - **Alignment:** Neutral Good
 - **Pronouns:** he/him
 
+## Physical Dimensions
+- **width_ft:** 1.7
+- **depth_ft:** 0.95
+- **height_ft:** 5.65
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Hendricks is a thin, slightly stooped man with white hair gone wispy at the crown and a well-kept beard. Pale blue eyes crinkle almost constantly, and his dark blue wool robes are visibly mended at elbows and cuffs. He walks with a knobbed ash staff and carries many small objects in deep pockets, each of which seems to have a story.
 

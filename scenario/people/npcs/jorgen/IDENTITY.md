@@ -5,6 +5,12 @@
 - **Race:** Human, Male, age 48
 - **Location:** Salt & Iron, village center near square
 
+## Physical Dimensions
+- **width_ft:** 2.2
+- **depth_ft:** 1.25
+- **height_ft:** 6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 16
 - **AC:** 10

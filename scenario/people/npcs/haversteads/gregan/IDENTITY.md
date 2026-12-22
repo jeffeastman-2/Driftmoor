@@ -7,6 +7,12 @@
 - **Location:** Old Mill on the Greywater River
 - **Age:** 46
 
+## Physical Dimensions
+- **width_ft:** 2.15
+- **depth_ft:** 1.15
+- **height_ft:** 5.9
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Broad-shouldered and weathered, with graying hair and a thick beard usually
 dusted with flour. His hands are callused and his clothes perpetually carry

@@ -8,6 +8,12 @@
 - **Background:** Acolyte
 - **Alignment:** Neutral Good
 
+## Physical Dimensions
+- **width_ft:** 1.75
+- **depth_ft:** 1
+- **height_ft:** 5.6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Dark brown skin, warm brown eyes, close-cropped black hair. Medium build, carries herself with quiet purpose. White robes with pale gold trim — the vestments of her order, kept clean but showing travel wear. A polished silver holy symbol of Lathander on a chain at her throat. No visible weapons until you notice the sturdy mace at her belt, well-maintained.
 

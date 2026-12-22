@@ -39,6 +39,22 @@ Pipe-style `- **Field:** value` entries. Recognised keys:
 | Alignment | str | e.g. `Chaotic Good`. |
 | Pronouns | str | Optional; not parsed but read by LLM. |
 
+### `## Physical Dimensions` — required for individual scenario identities
+
+Give the body box in feet with positive finite values. Width runs side to side,
+depth runs front to back and height runs from the support face to the top.
+The anchor is the center of the support face. Use the ordinary stance and
+record estimates or special conventions in `dimension_source`. For example,
+the giant spider includes its legs.
+
+```md
+## Physical Dimensions
+- **width_ft:** 4
+- **depth_ft:** 4
+- **height_ft:** 2
+- **dimension_source:** Driftmoor giant spider, including leg span
+```
+
 ### `## Physical Description` — required, free prose
 
 Single paragraph. Surfaced verbatim to the LLM and to perception

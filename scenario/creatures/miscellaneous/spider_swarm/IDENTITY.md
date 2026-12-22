@@ -9,6 +9,12 @@ Spider Swarm.
 - Webbing: AC 10, 5 hit points, vulnerable to fire, and immune to bludgeoning, poison, and psychic damage.
 - Brood Instinct: drops from ceilings or pours from ruptured egg sacs, surrounds exposed prey, and scatters into cracks when badly depleted.
 
+## Physical Dimensions
+- **width_ft:** 4
+- **depth_ft:** 4
+- **height_ft:** 0.5
+- **dimension_source:** estimated footprint of the moving swarm
+
 ## Combat Statistics
 - **hp:** 22
 - **ac:** 12

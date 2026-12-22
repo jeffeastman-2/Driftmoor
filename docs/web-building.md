@@ -30,5 +30,5 @@ benchmarks do not enable these mechanics or train a spinning decision.
 
 Shadowbeasts are semi-corporeal but have no silk immunity. They trigger contact
 while on connected silk. Both Driftmoor and the spider simulator read their
-4 ft wide, 4 ft deep, 3 ft high body from the shadowbeast IDENTITY.md.
-A full crossing removes 4 HP, so the second crossing breaks a fresh sheet.
+2 ft wide, 5 ft deep, 3 ft high body from the shadowbeast IDENTITY.md.
+A full crossing removes 2 HP, so the third crossing breaks a fresh sheet.

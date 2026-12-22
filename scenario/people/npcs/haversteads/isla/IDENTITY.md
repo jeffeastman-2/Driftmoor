@@ -7,6 +7,12 @@
 - **Location:** Haverstead home at the Old Mill
 - **Age:** 3
 
+## Physical Dimensions
+- **width_ft:** 1
+- **depth_ft:** 0.7
+- **height_ft:** 3.1
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 A small, bright-eyed child with round cheeks and dark auburn curls. She is
 usually found in the family living space among dolls and accumulated toys. In

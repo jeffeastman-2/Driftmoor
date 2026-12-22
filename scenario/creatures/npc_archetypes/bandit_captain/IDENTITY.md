@@ -5,6 +5,12 @@ Bandit Captain. CR 2.
 - Dagger: +5, 1d4+3 piercing; thrown range 20/60 ft.
 - Parry: reaction, +2 AC against one visible melee attack while armed.
 
+## Physical Dimensions
+- **width_ft:** 2.1
+- **depth_ft:** 1.15
+- **height_ft:** 6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 65
 - **AC:** 15

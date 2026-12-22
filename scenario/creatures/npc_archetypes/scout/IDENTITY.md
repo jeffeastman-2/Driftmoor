@@ -5,6 +5,12 @@ Scout. CR 1/2.
 - Longbow: +4, 1d8+2 piercing; range 150/600 ft.
 - Skilled in Nature, Perception, Stealth, and Survival.
 
+## Physical Dimensions
+- **width_ft:** 1.75
+- **depth_ft:** 0.95
+- **height_ft:** 5.75
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 16
 - **AC:** 13

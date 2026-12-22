@@ -6,6 +6,12 @@
 - **Pronouns:** she/her
 - **Location:** Timber-framed workshop, open front
 
+## Physical Dimensions
+- **width_ft:** 1.9
+- **depth_ft:** 1.15
+- **height_ft:** 4.25
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

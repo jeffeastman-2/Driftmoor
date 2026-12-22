@@ -6,6 +6,12 @@
 - **Pronouns:** she/her
 - **Location:** Stone cottage, outskirts of Driftmoor, low hill above Greywater River
 
+## Physical Dimensions
+- **width_ft:** 1.75
+- **depth_ft:** 0.95
+- **height_ft:** 6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 24
 - **AC:** 10

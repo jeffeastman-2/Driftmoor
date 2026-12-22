@@ -118,3 +118,19 @@ def test_attack_geometry_rotates_with_heading(heading):
     assert turned["distance_ft"] == pytest.approx(base["distance_ft"])
     assert turned["facing"] == base["facing"]
     assert turned["direction_xyz"] == pytest.approx(pose.rotate((1,0,0)))
+
+
+def test_scenario_identities_have_one_explicit_body_box():
+    from pathlib import Path
+    from models.body_geometry import body_from_identity
+
+    scenario = Path(__file__).resolve().parents[1] / "scenario"
+    identities = sorted(scenario.rglob("IDENTITY.md"))
+    assert identities
+    for path in identities:
+        text = path.read_text(encoding="utf-8")
+        assert text.splitlines().count("## Physical Dimensions") == 1, path
+        body = body_from_identity(text, None)
+        assert body is not None and body.source.startswith("IDENTITY.md:"), path
+        if path.parent.name == "giant_spider":
+            assert (body.width, body.depth, body.height) == (4, 4, 2)

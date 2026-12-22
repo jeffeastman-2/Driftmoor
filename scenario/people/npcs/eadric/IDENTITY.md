@@ -5,6 +5,12 @@
 - **Race:** Human, Male, age 50
 - **Location:** Stone-and-thatch cottage with colorful cloth on lines
 
+## Physical Dimensions
+- **width_ft:** 1.75
+- **depth_ft:** 0.9
+- **height_ft:** 5.7
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

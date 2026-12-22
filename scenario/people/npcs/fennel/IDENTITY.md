@@ -10,6 +10,12 @@
 - **Location (normal):** The Bitter Remedy, Driftmoor
 - **Location (current):** Fey Glade, Mistwood Hills
 
+## Physical Dimensions
+- **width_ft:** 1.7
+- **depth_ft:** 0.9
+- **height_ft:** 5.6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Slightly built for a human male, not quite finished growing
 into himself. Brown hair that curls when damp — currently

@@ -9,6 +9,12 @@
 - **Alignment:** Lawful Good
 - **Pronouns:** he/him
 
+## Physical Dimensions
+- **width_ft:** 2.25
+- **depth_ft:** 1.35
+- **height_ft:** 4.6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Broad and grey-bearded even by dwarven standards, Garron stands like a doorway nothing gets through without his say-so. His beard is bound in three iron rings, one etched with a psalm he recited over his brother's grave. He wears dented chain mail over a threadbare devotional tabard, and his shield bears a hand-hammered sunburst that has taken more blows than his face has.
 

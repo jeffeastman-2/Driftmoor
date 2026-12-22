@@ -7,6 +7,12 @@ Drow Priestess of Lolth. CR 8. Queen Vaelithra, the Chain-Bride.
 - Crypt Actions: charm with a future, lash and pull with the broken chain, or awaken a sleeper.
 - If freed, Multiattack makes two scourge attacks; each deals piercing plus 5d6 poison.
 
+## Physical Dimensions
+- **width_ft:** 1.75
+- **depth_ft:** 1
+- **height_ft:** 5.6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 71
 - **AC:** 16

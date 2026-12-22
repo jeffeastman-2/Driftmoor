@@ -10,6 +10,12 @@
 - **Alignment:** Chaotic Good
 - **Pronouns:** She/Her
 
+## Physical Dimensions
+- **width_ft:** 1.65
+- **depth_ft:** 0.9
+- **height_ft:** 5.55
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Slender and attractive with a presence that fills the room. Wild red curls, bright hazel eyes, a mischievous grin rarely absent from her freckled face. Clothing a riot of emerald green and deep gold patches. Well-worn lute carved with vines and leaves across her back. 
 

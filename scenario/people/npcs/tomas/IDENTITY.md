@@ -5,6 +5,12 @@
 - **Race:** Human, Male, age 48
 - **Location:** Utilitarian shed near the harbor
 
+## Physical Dimensions
+- **width_ft:** 1.85
+- **depth_ft:** 1
+- **height_ft:** 6.1
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

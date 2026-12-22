@@ -5,6 +5,12 @@
 - **Race:** Dwarf, Male, age 140
 - **Location:** Squat stone tower in the center of town
 
+## Physical Dimensions
+- **width_ft:** 2
+- **depth_ft:** 1.3
+- **height_ft:** 4.4
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

@@ -9,6 +9,12 @@
 - **Background:** Outlander
 - **Alignment:** Neutral Good
 
+## Physical Dimensions
+- **width_ft:** 1.65
+- **depth_ft:** 0.9
+- **height_ft:** 5.35
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Moves with the quiet of falling leaves. Long chestnut-brown hair loosely braided with feathers and beads. Piercing amber eyes. Weathered green-and-brown cloak that blends into wilderness. Leather armor adorned with small trophies — a claw, a tuft of fur. Longbow etched with elven runes across her back. Wooden talisman at her neck.
 

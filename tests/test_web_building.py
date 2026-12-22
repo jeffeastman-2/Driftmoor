@@ -159,8 +159,8 @@ def test_shadowbeast_crossing_alerts_spider_and_breaks_silk(scene):
     assert beast in sensed()
     from models.body_geometry import body_from_identity
     body = body_from_identity(scene.characters[beast].identity, None)
-    assert (body.width, body.depth, body.height) == (4, 4, 3)
-    for remaining in (1, 0):
+    assert (body.width, body.depth, body.height) == (2, 5, 3)
+    for remaining in (3, 1, 0):
         trample_webs(scene.characters[beast], (89, 130), (96, 130),
                      scene.scene_geometry, scene.items)
         assert float(sheet.state["web_hp"]) == remaining

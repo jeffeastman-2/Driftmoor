@@ -8,6 +8,12 @@
 - **Background:** Charlatan
 - **Alignment:** Chaotic Neutral
 
+## Physical Dimensions
+- **width_ft:** 1.7
+- **depth_ft:** 0.9
+- **height_ft:** 5.55
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Lithe, raven-black hair cropped above the shoulders, piercing green eyes. Dusky complexion, faintly pointed ears. Dark leather armor. A faint scar along her right cheek. Crescent moon silver pendant. Moves with predatory quiet.
 

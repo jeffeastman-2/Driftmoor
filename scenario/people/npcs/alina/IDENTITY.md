@@ -5,6 +5,12 @@
 - **Race:** Human, Female, age 30
 - **Location:** One-room schoolhouse with bell on roof
 
+## Physical Dimensions
+- **width_ft:** 1.7
+- **depth_ft:** 0.95
+- **height_ft:** 5.5
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

@@ -7,6 +7,12 @@
 - **Pronouns:** she/her
 - **Location:** Driftmoor stables
 
+## Physical Dimensions
+- **width_ft:** 2.5
+- **depth_ft:** 7.5
+- **height_ft:** 6.25
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 A quick, dapple-gray mare with a dark mane and alert amber-brown eyes. Her
 ears rarely stop moving. She carries herself lightly, ready to sidestep before

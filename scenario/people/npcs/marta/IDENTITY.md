@@ -6,6 +6,12 @@
 - **Pronouns:** she/her
 - **Location:** Snug brick-walled shop with shoes in the window
 
+## Physical Dimensions
+- **width_ft:** 1.4
+- **depth_ft:** 1
+- **height_ft:** 3.1
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

@@ -7,10 +7,10 @@ Shadowbeast. CR ½.
 - Vulnerable to radiant. Immune to charmed, frightened.
 
 ## Physical Dimensions
-- **width_ft:** 4
-- **depth_ft:** 4
+- **width_ft:** 2
+- **depth_ft:** 5
 - **height_ft:** 3
-- **dimension_source:** Driftmoor ecology model, preserving the original simulator body envelope
+- **dimension_source:** Driftmoor shadowbeast, excluding tail
 
 ## Combat Statistics
 - **HP:** 12

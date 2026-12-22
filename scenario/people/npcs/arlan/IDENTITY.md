@@ -5,6 +5,12 @@
 - **Race:** Human, Male, age 34
 - **Location:** The Rusty Razor, corner near village square
 
+## Physical Dimensions
+- **width_ft:** 1.75
+- **depth_ft:** 0.9
+- **height_ft:** 5.7
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

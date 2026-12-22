@@ -9,6 +9,12 @@
 - **Alignment:** Lawful Good
 - **Pronouns:** she/her
 
+## Physical Dimensions
+- **width_ft:** 2.1
+- **depth_ft:** 1.15
+- **height_ft:** 6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Brenna is tall and broad-shouldered, built by decades of drill and road work. Pale skin is weathered across the cheekbones; her hair, the color of wet straw, is cut short and practical. A long pale scar runs from left temple to jaw. She wears chain mail beneath a faded russet-and-green surcoat bearing the Carrowmere reed, and carries a greatsword with the ease of long habit.
 

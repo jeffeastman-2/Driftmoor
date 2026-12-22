@@ -7,6 +7,12 @@ Drow Elite Warrior. CR 5.
 - Hand Crossbow: +7, 1d6+4 piercing plus lingering poison (DC 13).
 - Parry: reaction grants +3 AC against one visible melee attack.
 
+## Physical Dimensions
+- **width_ft:** 1.9
+- **depth_ft:** 1
+- **height_ft:** 5.5
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 71
 - **AC:** 18

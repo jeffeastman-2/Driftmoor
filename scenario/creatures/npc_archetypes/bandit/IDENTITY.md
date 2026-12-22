@@ -4,6 +4,12 @@ Bandit. CR 1/8.
 - Light Crossbow: +3, 1d8+1 piercing; range 80/320 ft.
 - Values survival over loot and may flee, bargain, or surrender.
 
+## Physical Dimensions
+- **width_ft:** 1.9
+- **depth_ft:** 1
+- **height_ft:** 5.75
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 11
 - **AC:** 12

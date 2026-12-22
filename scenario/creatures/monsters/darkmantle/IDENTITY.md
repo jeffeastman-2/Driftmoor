@@ -4,6 +4,12 @@ Darkmantle. CR 1/2.
 - Crush: +5, 1d6+3 bludgeoning; attaches and may blind/suffocate.
 - Darkness Aura (1/day): 15-foot-radius magical darkness with concentration.
 
+## Physical Dimensions
+- **width_ft:** 2
+- **depth_ft:** 2
+- **height_ft:** 3
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 22
 - **AC:** 11

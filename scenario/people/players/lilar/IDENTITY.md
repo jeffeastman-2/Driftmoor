@@ -7,6 +7,12 @@
 - **Class:** Cleric (Light Domain), Level 2
 - **Alignment:** Lawful Good
 
+## Physical Dimensions
+- **width_ft:** 2.15
+- **depth_ft:** 1.2
+- **height_ft:** 5.9
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Weathered face, marks of a life in service. Broad-shouldered, sturdy. Graying brown hair, neatly trimmed, often slightly out of place. Faded white-and-gold robes of a wandering cleric. Wooden holy symbol of Pelor at his neck. Shield bearing the sunburst emblem, scuffed and scarred.
 

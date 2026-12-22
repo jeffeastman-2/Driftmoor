@@ -8,6 +8,12 @@
 - **Background:** Hermit
 - **Alignment:** True Neutral
 
+## Physical Dimensions
+- **width_ft:** 2.6
+- **depth_ft:** 1.5
+- **height_ft:** 6.75
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Tall and imposing, scales the deep crimson of cooling iron. Amber eyes with vertical pupils that catch the light. A ridge of darker scales runs from brow to the base of the skull. Wears simple robes over a wiry, powerful frame — no armor, no ornamentation beyond a leather satchel of collected fragments and notes. Claws kept short and clean. Moves with contained intensity, as though holding something back.
 

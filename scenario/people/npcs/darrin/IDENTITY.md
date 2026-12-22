@@ -5,6 +5,12 @@
 - **Race:** Human, Male, age 48
 - **Location:** Ironhoof Forge, outskirts near road into town
 
+## Physical Dimensions
+- **width_ft:** 2.3
+- **depth_ft:** 1.3
+- **height_ft:** 6
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 16
 - **AC:** 10

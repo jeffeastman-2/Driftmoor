@@ -5,6 +5,12 @@
 - **Race:** Human, Male, age 45
 - **Location:** Stone building near the riverbank
 
+## Physical Dimensions
+- **width_ft:** 2.2
+- **depth_ft:** 1.25
+- **height_ft:** 5.9
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **AC:** 10
 

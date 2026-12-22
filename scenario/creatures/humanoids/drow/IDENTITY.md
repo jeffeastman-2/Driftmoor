@@ -6,6 +6,12 @@ Drow. CR 1/4.
 - Shortsword: +4, 1d6+2 piercing.
 - Hand Crossbow: +4, 1d6+2 piercing plus brief poison (DC 11).
 
+## Physical Dimensions
+- **width_ft:** 1.65
+- **depth_ft:** 0.9
+- **height_ft:** 5.25
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 13
 - **AC:** 15

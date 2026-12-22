@@ -5,6 +5,12 @@
 - **Race:** Human, Male, age 57
 - **Location:** The Broken Lantern, village center
 
+## Physical Dimensions
+- **width_ft:** 1.95
+- **depth_ft:** 1.05
+- **height_ft:** 5.7
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Combat Statistics
 - **HP:** 9
 - **AC:** 10

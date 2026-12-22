@@ -9,6 +9,12 @@
 - **Alignment:** Neutral Good
 - **Pronouns:** she/her
 
+## Physical Dimensions
+- **width_ft:** 1.85
+- **depth_ft:** 1.05
+- **height_ft:** 5.65
+- **dimension_source:** estimated simulation dimensions based on character profile
+
 ## Physical Description
 Weathered and quietly strong, with sun-browned skin, close-cropped brown hair threaded with early gray, and calm green eyes that catalogue a room's health at a glance. She wears a patched hide tunic dyed moss-green, a satchel of dried herbs at her hip, and carries a sickle worn smooth with use.
 
