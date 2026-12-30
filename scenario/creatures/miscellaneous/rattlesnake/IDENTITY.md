@@ -9,6 +9,7 @@ Rattlesnake. CR 1/8.
 - **width_ft:** 1
 - **depth_ft:** 1
 - **height_ft:** 0.5
+- **color:** #7B7A34
 - **dimension_source:** estimated footprint of the coiled snake
 
 ## Combat Statistics
