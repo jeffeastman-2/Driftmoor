@@ -12,4 +12,5 @@ Giant Cave Cricket. A large flightless cricket browses fungal growth and scraps.
 - **width_ft:** 1
 - **depth_ft:** 2
 - **height_ft:** 1
+- **color:** #D9A43C
 - **dimension_source:** authored Driftmoor ecology proxy, excluding tail and antennae

@@ -12,4 +12,5 @@ Giant Lizard. A freight animal kept in the beast pens. It is substantial prey bu
 - **width_ft:** 3
 - **depth_ft:** 6
 - **height_ft:** 2
+- **color:** #4F9638
 - **dimension_source:** authored Driftmoor ecology proxy, excluding tail and antennae

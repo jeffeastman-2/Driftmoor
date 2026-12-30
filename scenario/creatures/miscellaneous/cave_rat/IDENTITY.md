@@ -12,4 +12,5 @@ Cave Rat. A grain-eating cave rat nests among the damp sacks and steals spilled 
 - **width_ft:** 0.5
 - **depth_ft:** 1
 - **height_ft:** 0.5
+- **color:** #96502F
 - **dimension_source:** authored Driftmoor ecology proxy, excluding tail and antennae

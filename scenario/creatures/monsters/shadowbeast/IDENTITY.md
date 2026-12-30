@@ -10,6 +10,7 @@ Shadowbeast. CR ½.
 - **width_ft:** 2
 - **depth_ft:** 5
 - **height_ft:** 3
+- **color:** #62309A
 - **dimension_source:** Driftmoor shadowbeast, excluding tail
 
 ## Combat Statistics

@@ -11,6 +11,7 @@ Giant Spider.
 - **width_ft:** 4
 - **depth_ft:** 4
 - **height_ft:** 2
+- **color:** #1C1A20
 - **dimension_source:** Driftmoor giant spider, including leg span
 
 ## Combat Statistics
