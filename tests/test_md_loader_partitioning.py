@@ -2,9 +2,12 @@ from types import SimpleNamespace
 
 from engine.md_loader import (
     configure_from_place_path,
+    _build_condition,
     _build_player_or_npc,
     parse_identity_stats,
     _merge_identity_defaults,
+    _merge_neurochemistry,
+    parse_actor_record,
     _warn_unarmed_combatants,
     _char_llm_config,
 )
@@ -185,3 +188,41 @@ def test_build_npc_allows_missing_scene_introduction():
 
     assert cs.character.character_type == "npc"
     assert "currently present in this location" in cs.initial_scene
+
+
+def _condition_from(text, **scene):
+    cfg = dict(scene)
+    _merge_neurochemistry(cfg, parse_actor_record(text, "identity"))
+    return _build_condition("beast", "Beast", cfg)
+
+
+def test_written_zero_neurochemistry_is_kept():
+    condition = _condition_from("""
+## Neurochemical Baseline
+- **cortisol:** 0.2
+- **oxytocin:** 0.0
+- **oxytocin_baseline:** 0.0
+- **oxytocin_volatility:** 0.0
+""")
+
+    assert condition.state.cortisol == 0.2
+    assert condition.state.oxytocin == 0.0
+    assert condition.profiles["oxytocin"].baseline == 0.0
+    condition.apply_delta({"oxytocin": 0.5, "cortisol": 0.1})
+    assert condition.state.oxytocin == 0.0
+    # No baseline or volatility was written for cortisol, so it still responds.
+    assert "cortisol" not in condition.profiles
+    assert condition.state.cortisol == 0.3
+
+
+def test_unwritten_neurochemistry_keeps_its_defaults():
+    condition = _condition_from("# A cave rat")
+
+    assert set(condition.state.to_dict().values()) == {0.5}
+    assert condition.profiles == {}
+
+
+def test_scene_neurochemistry_beats_a_written_zero():
+    text = "## Neurochemical Baseline\n- **oxytocin:** 0.0\n"
+
+    assert _condition_from(text, oxytocin="0.4").state.oxytocin == 0.4

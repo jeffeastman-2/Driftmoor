@@ -188,6 +188,25 @@ _ABILITY_SHORT = {
 }
 
 
+def _written_neurochemistry(text: str) -> dict[str, float]:
+    """Return only the levels, baselines and volatilities the text spells out."""
+    section = re.search(
+        r"^##\s+Neurochemical Baseline\s*\n(.*?)(?=^##|\Z)",
+        text, re.MULTILINE | re.DOTALL,
+    )
+    written: dict[str, float] = {}
+    for dim in _NEUROCHEMICALS if section else ():
+        for suffix in ("", "_baseline", "_volatility"):
+            key = f"{dim}{suffix}"
+            m = re.search(
+                rf"-\s*\*\*{re.escape(key)}:\*\*\s*([\d.]+)",
+                section.group(1), re.IGNORECASE,
+            )
+            if m:
+                written[key] = float(m.group(1))
+    return written
+
+
 def parse_identity_stats(text: str) -> dict:
     """Extract numeric combat stats from an IDENTITY.md file."""
     stats: dict = {
@@ -359,21 +378,7 @@ def parse_identity_stats(text: str) -> dict:
                 stats[key] = m.group(1).strip()
 
     # Neurochemical Baseline section
-    neuro_m = re.search(
-        r"^##\s+Neurochemical Baseline\s*\n(.*?)(?=^##|\Z)",
-        text, re.MULTILINE | re.DOTALL,
-    )
-    if neuro_m:
-        block = neuro_m.group(1)
-        for dim in _NEUROCHEMICALS:
-            for suffix in ("", "_baseline", "_volatility"):
-                key = f"{dim}{suffix}"
-                m = re.search(
-                    rf"-\s*\*\*{re.escape(key)}:\*\*\s*([\d.]+)",
-                    block, re.IGNORECASE,
-                )
-                if m:
-                    stats[key] = float(m.group(1))
+    stats.update(_written_neurochemistry(text))
 
     # Pronouns: also check Static Profile (- **Pronouns:** they/them)
     if not stats["pronouns"]:
@@ -624,6 +629,22 @@ def _apply_equipment(session, id_stats, cfg, weapon_library, armor_library,
         ext = session.condition.extensions
         ext.setdefault("hunger", 0.5)
         ext.setdefault("thirst", 0.5)
+
+
+def _merge_neurochemistry(cfg: dict[str, str], record: dict) -> None:
+    """Fill missing neurochemistry from an identity record.
+
+    A written 0 means the chemical is absent and must be kept. A 0 that is only
+    the parser's placeholder is skipped. Reading the record's own text tells
+    them apart, including in worlds imported before this distinction existed.
+    """
+    stats = record["stats"]
+    written = _written_neurochemistry("\n".join(record["prompt_lines"]))
+    for dim in _NEUROCHEMICALS:
+        for suffix in ("", "_baseline", "_volatility"):
+            key = f"{dim}{suffix}"
+            if key not in cfg and (key in written or stats.get(key)):
+                cfg[key] = str(written.get(key, stats.get(key)))
 
 
 def _merge_identity_defaults(cfg: dict[str, str], id_stats: dict) -> None:
@@ -1373,13 +1394,10 @@ def configure_from_md(
         # neurochemistry there.
         id_stats: dict = {}
         if cfg.get("identity_file"):
-            id_stats = _actor_record(ROOT / cfg["identity_file"], "identity")["stats"]
+            id_record = _actor_record(ROOT / cfg["identity_file"], "identity")
+            id_stats = id_record["stats"]
             _merge_identity_defaults(cfg, id_stats)
-            for dim in _NEUROCHEMICALS:
-                for suffix in ("", "_baseline", "_volatility"):
-                    key = f"{dim}{suffix}"
-                    if key not in cfg and id_stats.get(key):
-                        cfg[key] = str(id_stats[key])
+            _merge_neurochemistry(cfg, id_record)
 
         # A named animal/creature may have an individual identity while its
         # species template provides weapons and remaining runtime defaults.
@@ -1388,15 +1406,12 @@ def configure_from_md(
             template_identity = creature_path.parent / "IDENTITY.md"
             configured_identity = ROOT / cfg["identity_file"] if cfg.get("identity_file") else None
             if authored_document_exists(template_identity) and template_identity != configured_identity:
-                template_stats = _actor_record(template_identity, "identity")["stats"]
+                template_record = _actor_record(template_identity, "identity")
+                template_stats = template_record["stats"]
                 _merge_identity_defaults(cfg, template_stats)
                 if not id_stats.get("native_attacks") and template_stats.get("native_attacks"):
                     id_stats["native_attacks"] = template_stats["native_attacks"]
-                for dim in _NEUROCHEMICALS:
-                    for suffix in ("", "_baseline", "_volatility"):
-                        key = f"{dim}{suffix}"
-                        if key not in cfg and template_stats.get(key):
-                            cfg[key] = str(template_stats[key])
+                _merge_neurochemistry(cfg, template_record)
 
         # Named NPCs can compose their personal identity/soul with a reusable
         # humanoid archetype.  The sibling archetype IDENTITY.md supplies
@@ -1405,15 +1420,12 @@ def configure_from_md(
             stat_path = ROOT / cfg["stat_block_file"]
             archetype_identity = stat_path.parent / "IDENTITY.md"
             if authored_document_exists(archetype_identity):
-                archetype_stats = _actor_record(archetype_identity, "identity")["stats"]
+                archetype_record = _actor_record(archetype_identity, "identity")
+                archetype_stats = archetype_record["stats"]
                 _merge_identity_defaults(cfg, archetype_stats)
                 if not id_stats.get("native_attacks") and archetype_stats.get("native_attacks"):
                     id_stats["native_attacks"] = archetype_stats["native_attacks"]
-                for dim in _NEUROCHEMICALS:
-                    for suffix in ("", "_baseline", "_volatility"):
-                        key = f"{dim}{suffix}"
-                        if key not in cfg and archetype_stats.get(key):
-                            cfg[key] = str(archetype_stats[key])
+                _merge_neurochemistry(cfg, archetype_record)
 
         if cfg.get("type") == "creature":
             session = _build_creature(char_id, cfg, introductions)
